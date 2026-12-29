@@ -2,6 +2,7 @@ Shader "Hegemony/R2" {
 Properties {
  _MainTex("Yüzey",2D)="white"{}
  _Kind("Parça",Float)=0
+ _LevelOne("Level one access",Float)=0
 }
 SubShader {
  Pass {
@@ -11,8 +12,9 @@ SubShader {
  #pragma fragment frag
  #pragma target 3.5
  #include "UnityCG.cginc"
+ #include "../RifleLight.cginc"
  sampler2D _MainTex;
- float _Kind;
+ float _Kind,_LevelOne;
  float _QAlarm, _DeckBloodOn;
  sampler2D _DeckBlood;
  float4 _FlashPoint, _CoilPoint;
@@ -111,6 +113,7 @@ float hash(float2 p){return frac(sin(dot(p,float2(53.31,71.91)))*413.43);}
  float3 pos=v.local,norm=v.norm,local=v.local;
  bool wall=_Kind>2.5, engraved=wall;
  if(_Kind>7){
+   if(_LevelOne>.5 && v.color.a<.6)v.color.rgb=float3(.12,1,.16);
    if(v.color.a>.9 && abs(v.world.y-3.195)<.57 && abs(abs(v.world.x+2)-3.04)<.022)discard;
    if((abs(v.world.y-2.7)<.154 || abs(v.world.y-4.05)<.24) && v.color.a>.41 && v.color.a<.46 && (abs(v.world.z-40)<.53 || abs(v.world.x-2)<.53 && abs(v.world.z-23)<1))discard;
  float3 N=abs(v.normal);
@@ -213,8 +216,9 @@ float3 n=abs(norm);
  light+=c*(j%5==2?.48:2.28)*falloff(d,n,6.6);
  }
  light+=float3(.015,1.45,1.27)*falloff(float3(-4.35,1.65,5.6)-v.world,n,3.6);
- light+=float3(.03,1.25,.51)*falloff(float3(-2,3.85,38.9)-v.world,n,3.25);
+ light+=float3(.03,1.25,.055)*falloff(float3(-2,3.85,38.9)-v.world,n,3.25);
  light+=float3(1.1,.44,.085)*falloff(float3(.72,1.95,23)-v.world,n,2.65);
+ light+=RifleLight(v.world);
  light+=_CoilPoint.w*float3(.055,.58,1)*falloff(_CoilPoint.xyz-v.world,n,5.5);
  light+=_FlashPoint.w*float3(1,.09,.045)*falloff(_FlashPoint.xyz-v.world,n,6.3);
  float3 col=albedo*light+glow*.72;

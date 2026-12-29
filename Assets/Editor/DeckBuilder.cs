@@ -15,10 +15,12 @@ class PixelImport : AssetPostprocessor
         var importer=(TextureImporter)assetImporter;
         importer.textureCompression=TextureImporterCompression.Uncompressed;
         importer.npotScale=TextureImporterNPOTScale.None;
-        importer.filterMode=FilterMode.Point;
-        importer.wrapMode=TextureWrapMode.Clamp;
+        bool atriumFloor=assetPath=="Assets/Resources/R8M09E.png";
+        importer.filterMode=atriumFloor?FilterMode.Trilinear:FilterMode.Point;
+        importer.wrapMode=atriumFloor?TextureWrapMode.Repeat:TextureWrapMode.Clamp;
+        if(atriumFloor)importer.anisoLevel=8;
         importer.maxTextureSize=4096;
-        importer.mipmapEnabled=false;
+        importer.mipmapEnabled=atriumFloor;
         importer.isReadable=assetPath.Contains("Guard_")||assetPath.Contains("Alien_");
         importer.sRGBTexture=!assetPath.Contains("Height");
     }

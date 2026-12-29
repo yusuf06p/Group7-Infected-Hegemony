@@ -11,6 +11,7 @@ SubShader {
  #pragma fragment frag
  #pragma target 3.5
  #include "UnityCG.cginc"
+ #include "RifleLight.cginc"
  sampler2D _MainTex, _DeckBlood;
  float _DeckBloodOn;
  float _Kind;
@@ -184,6 +185,7 @@ float3 n=abs(norm);
  float3 c=(j==2||j==5)?float3(1,.075,.022):float3(.27,.62,1);
  light+=c*3.4*falloff(d,n,6.2);
  }
+ light+=RifleLight(v.world);
  light+=_CoilPoint.w*float3(.055,.58,1)*falloff(_CoilPoint.xyz-v.world,n,5.5);
  light+=_FlashPoint.w*float3(1,.09,.045)*falloff(_FlashPoint.xyz-v.world,n,6.3);
  float3 color=albedo*light+glow;

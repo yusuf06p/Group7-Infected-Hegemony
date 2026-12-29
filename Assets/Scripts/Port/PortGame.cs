@@ -1,4 +1,4 @@
-﻿// kit/combat_test.gd + kit/plasma/trial.gd karşılığı: deneme sahnesi denetleyicisi.
+// kit/combat_test.gd + kit/plasma/trial.gd karşılığı: deneme sahnesi denetleyicisi.
 // Mesajlar (show_message / show_alert), F2 yavaş çekim, F4 çatışma, F5 pompa sesi.
 // Godot denemesindeki gibi düşmanlar başta bekler; F4 (ya da ilk atış) çatışmayı başlatır.
 using System.Collections.Generic;
@@ -64,15 +64,6 @@ namespace Hegemony.Port
         {
             var p = PortPlayer.Instance;
             if (ground && ground.CombatBlocked) return;
-            if (Input.GetKeyDown(KeyCode.F2) && Time.timeScale > 0f)
-            {
-                slow = !slow;
-                Time.timeScale = slow ? 0.33f : 1f;
-                if (p != null) p.SetSlowMotion(Time.timeScale);
-                ShowMessage(slow ? "SLOWMO_ON" : "SLOWMO_OFF", 0.55f);
-            }
-            if (!ground && Input.GetKeyDown(KeyCode.F4)) StartCombat();
-            if (Input.GetKeyDown(KeyCode.F5) && p != null && !p.isFiring) p.pumpSound.Play();
         }
 
         GUIStyle style;

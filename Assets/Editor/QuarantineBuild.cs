@@ -244,7 +244,7 @@ public static class QuarantineBuild {
         var list=new List<Renderer>();
         foreach(var d in walk.doors){
             if(d.name=="Mühür")list.Add(Door(d.transform,red,"KARANTİNA"));
-            if(d.name=="Yeşil")list.Add(Door(d.transform,"46ff92","YEŞİL"));
+            if(d.name=="Yeşil")list.Add(Door(d.transform,"1fff29","YEŞİL"));
             if(d.name=="Bakım")list.Add(Door(d.transform,brass,"BAKIM"));
         }
         zone.trim=list.ToArray();

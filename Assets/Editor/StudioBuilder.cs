@@ -79,4 +79,42 @@ public static class StudioBuilder{
         var report=BuildPipeline.BuildPlayer(new[]{Map,Combat},"../Calisma/InfectedHegemony.exe",BuildTarget.StandaloneWindows64,BuildOptions.None);
         if(report.summary.result!=BuildResult.Succeeded)throw new System.Exception("Build failed");
     }
+    // Dağıtım sürümü: yalnız oyun sahnesi, ayrı klasör, yanında paylaşmaya hazır zip.
+    const string Out="../Oyun/InfectedHegemony",Flag="../_oyunu_derle.txt",Result="../_oyun_derleme_sonucu.txt";
+    [MenuItem("Hegemony/04  Oyun sürümünü çıkar (zip)")]
+    public static void Release(){
+        File.WriteAllText(Result,"DERLENIYOR "+System.DateTime.Now);
+        try{
+            Directory.CreateDirectory(Out);
+            var report=BuildPipeline.BuildPlayer(new[]{Map},Out+"/InfectedHegemony.exe",BuildTarget.StandaloneWindows64,BuildOptions.None);
+            var log=new System.Text.StringBuilder();
+            foreach(var step in report.steps)foreach(var m in step.messages)
+                if(m.type==LogType.Error || m.type==LogType.Exception)log.AppendLine(m.content);
+            if(report.summary.result!=BuildResult.Succeeded){File.WriteAllText(Result,"HATA "+report.summary.result+"\n"+log);return;}
+            string zip="../InfectedHegemony-Oyun.zip";
+            if(File.Exists(zip))File.Delete(zip);
+            // Windows'un kendi tar aracı zip yazar. Bulunamazsa klasör yine hazırdır.
+            string packed="zip yok";
+            try{
+                var tar=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("tar.exe","-a -c -f \"../InfectedHegemony-Oyun.zip\" --exclude=*DoNotShip* --exclude=*BackUpThisFolder* -C \"../Oyun\" InfectedHegemony"){
+                    UseShellExecute=false,CreateNoWindow=true});
+                tar.WaitForExit(240000);
+                packed=File.Exists(zip)?"zip hazir":"zip olmadi "+tar.ExitCode;
+            }catch(System.Exception e){packed="zip olmadi "+e.Message;}
+            File.WriteAllText(Result,"TAMAM "+System.DateTime.Now+"\nboyut "+report.summary.totalSize+"\nuyari "+report.summary.totalWarnings+"\n"+packed);
+        }catch(System.Exception e){File.WriteAllText(Result,"HATA "+e);}
+    }
+    // UnityDeneme klasöründe _oyunu_derle.txt varsa bir kez derler, dosyanın adını değiştirir.
+    [InitializeOnLoadMethod]
+    static void Watch(){EditorApplication.update-=Order;EditorApplication.update+=Order;}
+    static double nextLook;
+    static void Order(){
+        if(EditorApplication.timeSinceStartup<nextLook)return;
+        nextLook=EditorApplication.timeSinceStartup+3;
+        if(!File.Exists(Flag) || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating || BuildPipeline.isBuildingPlayer)return;
+        string done=Flag+".yapildi";
+        if(File.Exists(done))File.Delete(done);
+        File.Move(Flag,done);
+        EditorApplication.delayCall+=Release;
+    }
 }

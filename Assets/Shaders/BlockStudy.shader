@@ -18,7 +18,8 @@ float4 frag(V v):SV_Target {
  float3 c=_Tint.rgb*light;
  float fog=unity_OrthoParams.w>.5?0:saturate(distance(v.w,_WorldSpaceCameraPos)/85)*.64;
  if(_Tint.b>.9 && _Tint.r<.6 && _Tint.g>.8)clip(.12-frac(v.w.y*5));
- if(unity_OrthoParams.w<.5 && v.w.z>3.7 && v.w.z<39.98 && v.w.x>-3.7 && v.w.x<28.4){
+ bool quarantine=v.w.z>=0 && v.w.z<=40 && v.w.x>=-6.01 && v.w.x<=2.01;
+ if(unity_OrthoParams.w<.5 && (quarantine || (v.w.z>3.7 && v.w.z<39.98 && v.w.x>-3.7 && v.w.x<28.4))){
     float3 n=abs(v.n);
     float2 st=n.y>.7?v.w.xz:(n.x>.7?v.w.zy:v.w.xy);
     float2 px=floor(st*64.);
@@ -27,8 +28,10 @@ float4 frag(V v):SV_Target {
     float trim=max(border.x,border.y);
     float glow=0;
     if(n.y>.7 && v.w.y<.1){
-        trim=max(abs(frac(st.x*2)-.5),abs(frac(st.y*2)-.5));
-        c=float3(.24,.30,.35)*(.65+.22*grain+.35*tex2Dlod(_RouteTile,float4(frac(st*.5),0,0)).r);
+        float2 grid=quarantine ? float2((st.x+2)/1.42,st.y/1.25) : st;
+        trim=max(abs(frac(grid.x*2)-.5),abs(frac(grid.y*2)-.5));
+        c=float3(.24,.30,.35)*(.65+.22*grain+.35*tex2Dlod(_RouteTile,float4(frac(grid*.5),0,0)).r);
+        if(quarantine)c*=float3(.85,.83,.71);
     }
     if(n.y<.7 && v.w.y<.29 && v.w.y>.22)glow=.5*step(.3,frac(st.x*.5));
     c*=trim>.478?.32:trim>.45?1.17:.82+.27*grain;
