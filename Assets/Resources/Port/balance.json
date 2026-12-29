@@ -1,0 +1,44 @@
+{
+  "playerArmorShare": 0.6667,
+  "playerStartArmor": 75,
+  "pistolDamage": 18,
+  "pistolInterval": 0.26,
+  "rifleDamage": 20,
+  "headMultiplier": 2.0,
+  "shellNear": 105, "shellMid": 60, "shellFar": 35, "shellHead": 1.3,
+  "pumpCutFrame": 5,
+  "blood": 1.0, "bloodMarks": 1.0,
+  "soldier": {
+    "health": 100, "speed": 5.6, "wakeDistance": 16, "range": 15, "tooClose": 3.2,
+    "aimTime": 0.42, "burst": 3, "shotGap": 0.13, "shotDamage": 5, "rest": 0.95,
+    "hitNear": 0.8, "hitFar": 0.32, "maxShooters": 2, "painChance": 0.45, "coverDamage": 40
+  },
+  "creature": {
+    "health": 80, "speed": 7.6, "biteRange": 2.0, "biteWindup": 0.24, "biteDamage": 10, "biteRest": 0.85,
+    "leapMin": 3.8, "leapMax": 8.5, "leapWindup": 0.38, "leapDamage": 16, "leapRest": 3.2,
+    "maxAttackers": 2, "painChance": 0.3
+  },
+  "launcher": { "near": 150, "far": 30, "radius": 4.25, "interval": 0.82, "ammo": 8 },
+  "boss": {
+    "health": 1600, "spitDamage": 18, "spitRest": 1.35, "spitFast": 0.55,
+    "rage": 1.35, "walk": 4.2, "walkPhase": 1.1, "rush": 19,
+    "swipeDamage": 45, "rushDamage": 42, "leapDamage": 38, "ringDamage": 20,
+    "rowMin": 8, "rowMax": 12, "scatterMin": 6, "scatterMax": 14,
+    "callMin": 3.4, "callMax": 5.4, "callEvery": 17, "callCap": 8,
+    "phase2": 0.66, "phase3": 0.33, "volleyGap": 0.32, "phasePause": 1.25,
+    "dropSteps": 10, "dropChance": 0.25
+  },
+  "loot": {
+    "ozDice":      { "add": 13, "count": 2, "sides": 6 },
+    "armorDice":   { "add": 15, "count": 2, "sides": 6 },
+    "shotgunDice": { "add": 0,  "count": 2, "sides": 3 },
+    "rifleDice":   { "add": 13, "count": 2, "sides": 6 },
+    "gunDice":     { "add": 0,  "count": 1, "sides": 3 },
+    "pityKills": 2, "pityHealth": 65, "criticalHealth": 30, "pityShare": 0.75,
+    "soldier":    { "oz": 0,   "armor": 60, "shotgun": 0,  "rifle": 40, "cards": 5, "blanks": 1 },
+    "shotgunner": { "oz": 0,   "armor": 60, "shotgun": 0,  "rifle": 0,  "cards": 2, "blanks": 1 },
+    "creature":   { "oz": 100, "armor": 0,  "shotgun": 0,  "rifle": 0,  "cards": 4, "blanks": 1 },
+    "worker":     { "oz": 100, "armor": 0,  "shotgun": 0,  "rifle": 0,  "cards": 4, "blanks": 0 },
+    "boss":       { "oz": 40,  "armor": 25, "shotgun": 20, "rifle": 15, "cards": 4, "blanks": 0 }
+  }
+}
