@@ -5,6 +5,7 @@ using Hegemony.Port;
 
 public class GroundWalk : MonoBehaviour {
     public Camera eye,plan;
+    public SecurityLobby lobby;
     public Renderer[] roofs;
     public BoxCollider[] doors;
     public Transform bridge,seal;
@@ -43,14 +44,28 @@ public class GroundWalk : MonoBehaviour {
     }
     void Interact(){
         var obj=Near();
+        if(lobby && lobby.Use(obj))return;
         if(obj==bridge)bridge.position=new Vector3(bridge.position.x,-.11f,bridge.position.z);
         else if(obj)obj.gameObject.SetActive(false);
     }
     void Warp(Vector3 p){
         player.body.enabled=false; transform.position=p;player.body.enabled=true;player.velocity=Vector3.zero;
     }
+    void LobbyStart(){
+        Map(false);Focus(true);
+        foreach(var d in doors)if(d.name=="Bakım")d.gameObject.SetActive(false);
+        Warp(new Vector3(3.28f,1,23));
+        transform.rotation=Quaternion.Euler(0,74.6f,0);pitch=1;
+        eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
+        locked=true;seal.position=closed;
+    }
     void Update(){
         if(testing)return;
+        if(lobby && lobby.reading){
+            if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape))lobby.Use(null);
+            return;
+        }
+        if(lobby && Input.GetKeyDown(KeyCode.F8)){LobbyStart();return;}
         if(Input.GetKeyDown(KeyCode.F3))debugR2=!debugR2;
         if(Input.GetKeyDown(KeyCode.Escape))Focus(false);
         if(Input.GetMouseButtonDown(0))Focus(true);
@@ -66,11 +81,18 @@ public class GroundWalk : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.E))Interact();
     }
     void OnGUI(){
-        GUI.Box(new Rect(12,10,295,29),overhead?"KUZEY ↑     TAB   Geri     R   Baştan":"TAB   Plan      E   Etkileşim      R   Baştan");
-        if(!overhead && Near())GUI.Box(new Rect(Screen.width/2-95,Screen.height-82,190,32),"[ E ]   "+Near().name+" aç");
+        GUI.Box(new Rect(12,10,368,29),overhead?"KUZEY ↑     TAB   Geri     R   Baştan":"TAB  Plan     E  Etkileşim     F8  Lobi     R  Baştan");
+        if(lobby && lobby.reading)return;
+        if(!overhead){
+            var near=Near();
+            string hint=lobby?lobby.Hint(near):null;
+            if(hint==null && near)hint="[ E ]   "+near.name+" aç";
+            if(hint!=null)GUI.Box(new Rect(Screen.width/2-126,Screen.height-82,252,32),hint);
+        }
         var style=new GUIStyle(GUI.skin.box){alignment=TextAnchor.MiddleCenter,fontSize=overhead?Mathf.Clamp(Screen.height/70,10,17):14};
         var camera=overhead?plan:eye;
         foreach(var t in overhead?rooms:markers){
+            if(!ShowMarkers && lobby && t==lobby.spawn.transform)continue;
             if(!ShowMarkers && Mathf.Abs(t.position.x)<1.8f && t.position.z>8 && t.position.z<40)continue;
             var point=camera.WorldToScreenPoint(t.position+(overhead?Vector3.zero:Vector3.up*.76f));
             if(point.z<0 || (!overhead&&(point.z>14||Physics.Linecast(eye.transform.position,t.position))))continue;
@@ -108,6 +130,20 @@ public class GroundWalk : MonoBehaviour {
         yield return null;ReviewShot.Save(eye,"R2-Bakim");
         Warp(new Vector3(0,1,36));eye.transform.localRotation=Quaternion.identity;
         yield return new WaitForSeconds(.72f);ReviewShot.Save(eye,"R2-Cikis");
+        Warp(new Vector3(1,1,23));Physics.SyncTransforms();
+        Interact();Physics.SyncTransforms();
+        void LobbyShot(Vector3 pos,Vector3 at,string label){
+            Warp(pos);eye.transform.LookAt(at);Physics.SyncTransforms();ReviewShot.Save(eye,label);
+        }
+        LobbyStart();yield return null;ReviewShot.Save(eye,"R3-Giris");
+        LobbyShot(new Vector3(6.81f,1,21.54f),new Vector3(8.21f,1.87f,26.9f),"R3-Konsol");
+        LobbyShot(new Vector3(8.85f,1,23.66f),new Vector3(7.71f,1.41f,18.3f),"R3-Kogus");
+        LobbyShot(new Vector3(9.26f,1,22.19f),new Vector3(14,1.54f,23.64f),"R3-Ofis");
+        Warp(new Vector3(8.33f,1,23.56f));Interact();bool read=lobby.reading && lobby.logged;Interact();
+        Warp(new Vector3(12.31f,1,20));Interact();bool blocked=lobby.failed && lobby.office.gameObject.activeSelf;
+        Warp(new Vector3(15.55f,1,20));Interact();bool opened=!lobby.office.gameObject.activeSelf;
+        ok &= read && blocked && opened;
+        Debug.Log("R3 TEST N8="+read+" kilit="+blocked+" kisayol="+opened);
         Warp(new Vector3(23,1,68));Interact();
         ok &= bridge.position.y<0 && rooms.Length==20 && markers.Length==15;
         foreach(var d in doors)d.gameObject.SetActive(false);
@@ -131,6 +167,9 @@ public class GroundWalk : MonoBehaviour {
         else Application.Quit(1);
     }
 }
+
+
+
 
 
 
