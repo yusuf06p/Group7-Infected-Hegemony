@@ -151,13 +151,23 @@ namespace Hegemony.Port
             return new Vector3(Vector3.Dot(d, right), d.y, Vector3.Dot(d, toward));
         }
 
+        // Resim eğikken kutu da ayak çizgisinden aynı açıyla eğilir. Işın, kutunun dik durduğu eksene çevrilir.
+        Vector3 Upright(Vector3 v, float pivot)
+        {
+            float t = sprite.Tilt;
+            if (t == 0f) return v;
+            float c = Mathf.Cos(t), s = Mathf.Sin(t), y = v.y - pivot;
+            return new Vector3(v.x, pivot + y * c - v.z * s, y * s + v.z * c);
+        }
+
         // Nişan ışını ile kutu kesişimi (Godot katman 8 StaticBody yerine çözümsel test)
         public bool Raycast(Ray ray, float maxDist, out float dist, out Vector3 point)
         {
             dist = 0f; point = Vector3.zero;
             if (disabled) return false;
-            Vector3 o = ToLocal(ray.origin) - center;
+            Vector3 o = Upright(ToLocal(ray.origin), groundY) - center;
             Vector3 dv = new Vector3(Vector3.Dot(ray.direction, right), ray.direction.y, Vector3.Dot(ray.direction, toward));
+            dv = Upright(dv, 0f);
             Vector3 h = size * 0.5f;
             float tmin = 0f, tmax = maxDist;
             for (int i = 0; i < 3; i++)
@@ -183,8 +193,9 @@ namespace Hegemony.Port
 
         public bool IsHead(Vector3 hit)
         {
-            if (hit.y - body.position.y < headLineY) return false;
-            float lx = ToLocal(hit).x - center.x;
+            Vector3 at = Upright(ToLocal(hit), groundY);
+            if (at.y < headLineY) return false;
+            float lx = at.x - center.x;
             return lx >= headX0 && lx <= headX1;
         }
 

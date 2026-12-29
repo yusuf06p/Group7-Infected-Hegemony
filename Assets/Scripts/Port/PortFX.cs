@@ -57,7 +57,9 @@ namespace Hegemony.Port
 
         public static void BindSurfaces()
         {
-            surfaces.Clear();
+            BloodSheet.Warm();
+            PortSurfaces.Begin();
+            surfaces.Clear(); deckSkins.Clear();
             marks.Clear();
             var root = GameObject.Find("Servis koridoru");
             bool quarantine=!root;
@@ -73,14 +75,14 @@ namespace Hegemony.Port
             {
                 if (!filter.sharedMesh || (!quarantine && !filter.sharedMesh.name.StartsWith("Module"))) continue;
                 var existing = filter.transform.Find("FX_Surface");
-                if (existing && existing.TryGetComponent<MeshCollider>(out var old)) { surfaces.Add(old); continue; }
+                if (existing && existing.TryGetComponent<MeshCollider>(out var old)) { surfaces.Add(old); deckSkins.Add(old); continue; }
                 // Exclude all physical contacts and gameplay queries. Only explicitly raycast these meshes.
                 var child = new GameObject("FX_Surface") { layer = PortPlayer.CORPSE_LAYER };
                 child.transform.SetParent(filter.transform,false);
                 var collider = child.AddComponent<MeshCollider>();
                 collider.excludeLayers = ~0;
                 collider.sharedMesh = filter.sharedMesh;
-                surfaces.Add(collider);
+                surfaces.Add(collider); deckSkins.Add(collider);
             }
         }
 
@@ -135,9 +137,9 @@ namespace Hegemony.Port
             return tread;
         }
 
-        public static void Print(RaycastHit hit, Vector3 forward, int side, float strength)
+        public static void Print(RaycastHit hit, Vector3 forward, int side, float strength, bool amber = false)
         {
-            Color c = Blood;
+            Color c = amber ? (Color)BloodSheet.Amber(Blood) : (Color)Blood;
             c.a = .12f + strength*.85f;
             var go = Stain("Bot izi",hit.point,hit.normal,0,new Vector2(.34f,.64f),c,BootTread());
             go.transform.rotation = Quaternion.LookRotation(-hit.normal,Vector3.ProjectOnPlane(forward,hit.normal))
@@ -145,13 +147,15 @@ namespace Hegemony.Port
             Object.Destroy(go,16f);
         }
 
-        static Texture2D PixelSplatter()
+        static Texture2D[] amberSplatters;
+        static Texture2D PixelSplatter(bool amber = false)
         {
-            if (splatters == null)
+            var set = amber ? amberSplatters : splatters;
+            if (set == null)
             {
-                splatters = new Texture2D[8];
+                set = new Texture2D[8];
                 var rng = new System.Random(1337);
-                for (int k = 0; k < splatters.Length; ++k)
+                for (int k = 0; k < set.Length; ++k)
                 {
                     const int S = 32;
                     var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -180,22 +184,31 @@ namespace Hegemony.Port
                         Dab(c + Mathf.RoundToInt(Mathf.Cos(ang) * reach * 9f),
                             c + Mathf.RoundToInt(Mathf.Sin(ang) * reach * 9f), rad, a);
                     }
+                    if (amber) for (int i = 0; i < px.Length; i++) px[i] = BloodSheet.Amber(px[i]);
                     tex.SetPixels32(px);
                     tex.Apply(false, true);
-                    splatters[k] = tex;
+                    set[k] = tex;
                 }
+                if (amber) amberSplatters = set; else splatters = set;
             }
-            return splatters[Random.Range(0, splatters.Length)];
+            return set[Random.Range(0, set.Length)];
         }
 
-        public static void Spot(Vector3 pos,Vector3 normal,float size)
+        // Koridor modelleri: kan maskesini yalnız bunlar gösterir. Boru, menfez ve kapı gibi parçalara leke yapıştırılır.
+        static readonly System.Collections.Generic.HashSet<Collider> deckSkins = new System.Collections.Generic.HashSet<Collider>();
+
+        // false: görünen bir yüzeye tutunamadı.
+        public static bool Spot(Vector3 pos,Vector3 normal,float size,bool amber=false)
         {
-            if (runoff && runoff.Covers(pos)) { runoff.Paint(pos,size); return; }
+            if (!amber && runoff && runoff.Covers(pos) && PortSurfaces.On(pos, normal, deckSkins)) { runoff.Paint(pos,size); return true; }
             GameObject go;
             if (Mathf.Abs(normal.y) <= 0.55f && size >= 0.28f)
-                go = WallDrip.Spawn(pos, normal, size);
+                go = WallDrip.Spawn(pos, normal, size, amber);
             else
-                go = Stain("Sıçrama", pos, normal, Random.Range(0f, 6.28f), new Vector2(size, size * Random.Range(.75f, 1.25f)), Color.white, PixelSplatter());
+                go = Stain("Sıçrama", pos, normal, Random.Range(0f, 6.28f), new Vector2(size, size * Random.Range(.75f, 1.25f)), Color.white, PixelSplatter(amber));
+            // Köşeden taşan kısmı kes. Altında görünen yüzey yoksa iz bırakma.
+            var drip = go.GetComponent<WallDrip>();
+            if (!PortSurfaces.Fit(go, drip ? drip.Width : 32, drip ? drip.Height : 32)) { Object.Destroy(go); return false; }
             if (marks.Count >= 180)
             {
                 var oldest = marks.Dequeue();
@@ -203,27 +216,35 @@ namespace Hegemony.Port
             }
             marks.Enqueue(go);
             if (normal.y > .55f) Object.Destroy(go,32f);
+            return true;
         }
 
-        public static void CeilingLeak(Vector3 from,Vector3 to,float delay)
+        public static void CeilingLeak(Vector3 from,Vector3 to,float delay,bool amber=false)
         {
             if (!leaks)
             {
                 var host = new GameObject("PortLeaks");
                 leaks = host.AddComponent<PortLeaks>();
             }
-            leaks.Add(from, to, delay);
+            leaks.Add(from, to, delay, amber);
         }
 
-        public static void BloodSplash(Vector3 at, bool lethal, int shells)
+        // damage: verilen hasar, wound: kaybedilmiş can oranı. Çizim PortBlood.cs içinde.
+        public static void BloodSplash(Vector3 at, bool lethal, int shells, int damage = 20, float wound = 0f, Transform who = null, bool amber = false)
         {
-            if(lethal && HelmetHud.Active)HelmetHud.Instance.SplashGlass(at,shells);
+            if(lethal && HelmetHud.Active)HelmetHud.Instance.SplashGlass(at,shells,amber);
             var go = new GameObject("BloodSplash");
             go.transform.position = at;
-            go.AddComponent<PortSplash>().Init(lethal, shells);
+            go.AddComponent<PortSplash>().Init(lethal, shells, Mathf.Clamp(damage / 20f, .6f, 8f), Mathf.Clamp01(wound), who, amber);
             Object.Destroy(go,8f);
         }
-        static Material splash;
+        static Material splash, amberDrop;
+        public static Material DropMaterial(bool amber)
+        {
+            if (!amber) return SplashMaterial;
+            if (!amberDrop) amberDrop = new Material(SplashMaterial) { color = BloodSheet.Amber(Blood) };
+            return amberDrop;
+        }
         public static Material SplashMaterial
         {
             get
@@ -240,10 +261,37 @@ namespace Hegemony.Port
         public static Mesh SplashCube { get { return Cube; } }
 
         // Düz leke: zemine ya da duvara yapışık dörtgen (Godot Decal karşılığı)
+        // Point-filtered pools use the same pigment as impact decals.
+        static Texture2D pooledBlood,pooledAmber;
+        internal static Texture2D PooledBlood(bool amber=false)
+        {
+            var cached=amber?pooledAmber:pooledBlood;
+            if(cached)return cached;
+            const int w=96,h=64;
+            var px=new Color32[w*h];
+            var rand=new System.Random(319);
+            for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+                float x=(i-47.5f)/38f,z=(j-31.5f)/23f;
+                float a=Mathf.Atan2(z,x);
+                float r=Mathf.Sqrt(x*x+z*z)+.089f*Mathf.Sin(5*a)+.065f*Mathf.Cos(8*a)
+                    +.052f*Mathf.Sin(13*a)+.025f*(float)rand.NextDouble();
+                if(r>1 && (r>1.21f || rand.Next(36)!=0))continue;
+                float patch=Mathf.PerlinNoise(i*.137f,j*.17f);
+                px[j*w+i]=r>.91f?new Color32(78,3,6,238):
+                    patch>.68f?new Color32(156,8,11,248):
+                    patch<.41f?new Color32(96,2,6,251):new Color32(130,4,6,250);
+            }
+            if(amber)for(int i=0;i<px.Length;i++)px[i]=BloodSheet.Amber(px[i]);
+            var pool=new Texture2D(w,h,TextureFormat.RGBA32,false){filterMode=FilterMode.Point,wrapMode=TextureWrapMode.Clamp};
+            pool.SetPixels32(px);pool.Apply(false,true);
+            if(amber)pooledAmber=pool;else pooledBlood=pool;
+            return pool;
+        }
+
         public static GameObject Stain(string name, Vector3 pos, Vector3 normal, float spin, Vector2 size, Color tint, Texture texture = null)
         {
             var go = new GameObject(name);
-            go.transform.position = pos + normal * 0.012f;
+            go.transform.position = pos + normal * 0.016f;
             Vector3 hint = Mathf.Abs(normal.y) > 0.9f ? Vector3.forward : Vector3.up;
             go.transform.rotation = Quaternion.LookRotation(-normal, hint) * Quaternion.Euler(0, 0, spin * Mathf.Rad2Deg);
             go.transform.localScale = new Vector3(size.x, size.y, 1f);
@@ -252,20 +300,12 @@ namespace Hegemony.Port
             mr.sharedMaterial = Resources.Load<Material>("Port/PortDecal");
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var b = new MaterialPropertyBlock();
-            b.SetTexture("_MainTex", texture ? texture : PortData.Tex("blood_pool"));
+            b.SetTexture("_MainTex", texture ? texture : PooledBlood());
             b.SetColor("_Color", tint);
             mr.SetPropertyBlock(b);
             return go;
         }
 
-        // corpse_fx.gd blood_pool: cesedin altında yavaşça büyüyen kan gölü
-        public static void BloodPool(Vector3 ground, float size = 1.6f, float growTime = 2.5f)
-        {
-            var go = Stain("KanGolu", ground, Vector3.up, Random.value * Mathf.PI * 2f, new Vector2(size, size), Color.white);
-            var g = go.AddComponent<PortGrow>();
-            g.full = go.transform.localScale;
-            g.time = growTime;
-        }
     }
 
     // Evrensel piksel-art duvar kanı ve yerçekimiyle akma animasyonu (tüm oda ve arenalar için).
@@ -275,6 +315,8 @@ namespace Hegemony.Port
         Texture2D tex;
         Color32[] pixels;
         int w, h;
+        public int Width => w;
+        public int Height => h;
         bool dirty;
         float nextTick;
         static int seedSeq;
@@ -289,14 +331,17 @@ namespace Hegemony.Port
 
         static float Between(System.Random r, float a, float b) => Mathf.Lerp(a, b, (float)r.NextDouble());
 
-        public static GameObject Spawn(Vector3 pos, Vector3 normal, float size)
+        bool amber;
+        Color32 Ink(byte r, byte g, byte b, byte a) { var c = new Color32(r, g, b, a); return amber ? BloodSheet.Amber(c) : c; }
+
+        public static GameObject Spawn(Vector3 pos, Vector3 normal, float size, bool amber = false)
         {
             Vector3 wallUp = Vector3.ProjectOnPlane(Vector3.up, normal);
             if (wallUp.sqrMagnitude < 1e-4f) wallUp = Vector3.up;
             wallUp.Normalize();
 
             float maxDrop = 1.35f;
-            if (PortFX.Surface(pos + normal * 0.05f, Vector3.down, maxDrop + 0.1f, out var floorHit))
+            if (PortSurfaces.Find(pos + normal * 0.05f, Vector3.down, maxDrop + 0.1f, out var floorHit))
                 maxDrop = Mathf.Max(0.22f, floorHit.distance - 0.03f);
 
             float worldW = Mathf.Clamp(size * 1.15f, 0.35f, 1.1f);
@@ -305,7 +350,7 @@ namespace Hegemony.Port
             float worldH = topHalf + bottomHalf;
 
             var go = new GameObject("DuvarKani");
-            go.transform.position = pos + normal * 0.014f + wallUp * ((topHalf - bottomHalf) * 0.5f);
+            go.transform.position = pos + normal * 0.016f + wallUp * ((topHalf - bottomHalf) * 0.5f);
             go.transform.rotation = Quaternion.LookRotation(-normal, wallUp);
             go.transform.localScale = new Vector3(worldW, worldH, 1f);
             go.AddComponent<MeshFilter>().sharedMesh = PortFX.Quad;
@@ -314,6 +359,7 @@ namespace Hegemony.Port
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
             var drip = go.AddComponent<WallDrip>();
+            drip.amber = amber;
             drip.Init(mr, worldW, worldH, bottomHalf, size);
             return go;
         }
@@ -379,7 +425,7 @@ namespace Hegemony.Port
                 if (x < 0 || x >= w || y < 0 || y >= h) continue;
                 int idx = y * w + x;
                 if (pixels[idx].a >= a) continue;
-                pixels[idx] = new Color32(130, 4, 6, a);
+                pixels[idx] = Ink(130, 4, 6, a);
                 dirty = true;
             }
         }
@@ -420,7 +466,7 @@ namespace Hegemony.Port
                 int idx = s.y * w + s.x;
                 savedIdx[saved] = idx;
                 savedCol[saved] = pixels[idx];
-                pixels[idx] = new Color32(195, 16, 18, 255);
+                pixels[idx] = Ink(195, 16, 18, 255);
                 saved++;
             }
             tex.SetPixels32(pixels);
@@ -442,14 +488,14 @@ namespace Hegemony.Port
         {
             public Vector3 start, end;
             public float next, duration;
-            public bool landed;
+            public bool landed, amber;
         }
         readonly System.Collections.Generic.List<Leak> leaks = new System.Collections.Generic.List<Leak>();
         static int seedSeq;
         readonly System.Random rng = new System.Random(System.Environment.TickCount ^ (++seedSeq * 7919));
         float Between(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
-        public void Add(Vector3 from, Vector3 to, float delay)
+        public void Add(Vector3 from, Vector3 to, float delay, bool amber = false)
         {
             if (leaks.Count >= 48) leaks.RemoveAt(0);
             if (leaks.Exists(l => (l.start - from).sqrMagnitude < 0.55f * 0.55f)) return;
@@ -457,6 +503,7 @@ namespace Hegemony.Port
             {
                 start = from,
                 end = to,
+                amber = amber,
                 next = Time.time + delay + Between(0.35f, 1.2f),
                 duration = Mathf.Sqrt(2f * Vector3.Distance(from, to) / 9.81f)
             });
@@ -472,13 +519,13 @@ namespace Hegemony.Port
                 float u = (now - l.next) / Mathf.Max(0.05f, l.duration);
                 if (u >= 1f)
                 {
-                    if (!l.landed) { PortFX.Spot(l.end, Vector3.up, 0.18f); l.landed = true; }
+                    if (!l.landed) { PortFX.Spot(l.end, Vector3.up, 0.18f, l.amber); l.landed = true; }
                     l.next = now + Between(1.7f, 6.3f);
                     continue;
                 }
                 var pos = Vector3.Lerp(l.start, l.end, u * u);
                 Graphics.DrawMesh(PortFX.SplashCube, Matrix4x4.TRS(pos, Quaternion.identity,
-                    new Vector3(0.032f, 0.036f + 0.056f * u, 0.032f)), PortFX.SplashMaterial, 0);
+                    new Vector3(0.032f, 0.036f + 0.056f * u, 0.032f)), PortFX.DropMaterial(l.amber), 0);
             }
         }
     }
@@ -642,10 +689,15 @@ namespace Hegemony.Port
     {
         readonly PortPlayer player;
         readonly AudioSource boots, wet;
+        readonly AudioClip thruster;
         readonly AudioClip[] metal = new AudioClip[3], liquid = new AudioClip[3];
+        readonly AudioClip[] lift = new AudioClip[3], landing = new AudioClip[3], heavy = new AudioClip[3];
+        bool airborne;
+        float apex, nextStep;
+        int jumpVariant, landVariant;
         int foot = 1, remaining, variant;
         float stopped, expiry, lastStep = -1;
-        bool inPool;
+        bool inPool, amberSole;
         public float Phase { get; private set; }
 
         public SuitSteps(PortPlayer owner)
@@ -654,15 +706,59 @@ namespace Hegemony.Port
             boots = owner.gameObject.AddComponent<AudioSource>();
             wet = owner.gameObject.AddComponent<AudioSource>();
             boots.playOnAwake = wet.playOnAwake = false;
+            thruster = Resources.Load<AudioClip>("Port/snd/SuitDash");
             for (int i=0; i<3; ++i)
             {
                 metal[i] = Resources.Load<AudioClip>("Port/snd/SuitStep"+i);
+                lift[i] = Resources.Load<AudioClip>("Port/snd/SuitLift"+i);
+                landing[i] = Resources.Load<AudioClip>("Port/snd/SuitLand"+i);
+                heavy[i] = Resources.Load<AudioClip>("Port/snd/SuitHeavy"+i);
                 liquid[i] = Resources.Load<AudioClip>("Port/snd/WetStep"+i);
             }
             Phase = .73f;
         }
 
         public void SetPitch(float k) { boots.pitch = wet.pitch = k; }
+
+        public void FireThruster(float gain = .84f)
+        {
+            nextStep = Time.time + .18f;
+            if (thruster) boots.PlayOneShot(thruster, gain);
+        }
+
+        public void TrackFlight(float startY, bool jumped, bool grounded)
+        {
+            float y = player.transform.position.y;
+            if (!grounded)
+            {
+                if (!airborne) apex = startY;
+                airborne = true;
+                apex = Mathf.Max(apex, y);
+                if (jumped && y > startY)
+                {
+                    jumpVariant = (jumpVariant + Random.Range(1,3)) % 3;
+                    if (lift[jumpVariant]) boots.PlayOneShot(lift[jumpVariant], .57f);
+                }
+                return;
+            }
+            if (!airborne) return;
+            airborne = false;
+            float drop = apex - y;
+            if (drop < .38f) return; // Ignore curb and stair contacts.
+            landVariant = (landVariant + Random.Range(1,3)) % 3;
+            // A double jump tops out near 2.5 m. Reserve the heavy layer for real drops.
+            float weight = Mathf.SmoothStep(0,1,Mathf.InverseLerp(2.6f,3.4f,drop));
+            float gain = Mathf.Lerp(.37f,.76f,Mathf.InverseLerp(.38f,1f,drop));
+            var normal = landing[landVariant];
+            var impact = heavy[landVariant];
+            if (normal && weight < 1) boots.PlayOneShot(normal, gain*(1-weight));
+            if (impact && weight > 0) boots.PlayOneShot(impact, weight*Mathf.Lerp(.75f,.88f,Mathf.InverseLerp(2.6f,4f,drop)));
+            lastStep = Time.time;
+            nextStep = Time.time + .16f;
+            Phase = 0;
+        }
+
+        public void ResetFlight() { airborne = false; nextStep = 0; }
 
         bool NearBody(Vector3 feet)
         {
@@ -672,7 +768,11 @@ namespace Hegemony.Port
                 Vector3 d = t.Hitbox.ToWorld(Vector3.up * t.Hitbox.groundY) - feet;
                 if (Mathf.Abs(d.y) > .7f) continue;
                 d.y = 0;
-                if (d.sqrMagnitude < 1.15f * 1.15f) return true;
+                if (d.sqrMagnitude < 1.15f * 1.15f)
+                {
+                    amberSole = t is PortCreature c && c.BleedsEssence;
+                    return true;
+                }
             }
             return false;
         }
@@ -703,7 +803,7 @@ namespace Hegemony.Port
                 expiry = Time.time + 4;
                 if (Time.time - lastStep > .15f) { step = true; Phase = 0; }
             }
-            if (!step) return;
+            if (!step || Time.time < nextStep) return;
             lastStep = Time.time;
             variant = (variant + Random.Range(1,3)) % 3;
             if (metal[variant]) boots.PlayOneShot(metal[variant], inside ? .4f : .65f);
@@ -720,76 +820,9 @@ namespace Hegemony.Port
             Vector3 origin = feet + Vector3.Cross(Vector3.up,forward) * (.205f*foot) + Vector3.up*.36f;
             if (PortFX.Surface(origin,Vector3.down, .85f,out var hit) && hit.normal.y > .6f)
             {
-                PortFX.Print(hit,forward,foot,remaining/6f);
+                PortFX.Print(hit,forward,foot,remaining/6f,amberSole);
                 remaining--;
             }
-        }
-    }
-    public class PortSplash : MonoBehaviour
-    {
-        struct Drop
-        {
-            public Vector3 from, to, normal;
-            public float duration, size, mark;
-            public bool done;
-        }
-        Drop[] drops;
-        float age;
-        int count;
-
-        public void Init(bool lethal, int shells)
-        {
-            int spray = (lethal ? 36 : 16) + shells * 9;
-            int ceiling = shells >= 2 ? 2*shells : lethal ? 2 : 1;
-            drops = new Drop[spray];
-            Vector3 origin = transform.position;
-            float scale = (lethal ? 1.25f : .8f) + .25f*shells;
-            // Direct part of the spray to each side and part onto the ceiling.
-            for (int i=0; i<spray; ++i)
-            {
-                bool up = i<ceiling;
-                int lateral = i-ceiling;
-                bool wall = lateral >= 0 && lateral < 2*(1+shells+(lethal?1:0));
-                Vector3 dir = Random.onUnitSphere;
-                if (up) dir = new Vector3(Random.Range(-.38f,.38f),1,Random.Range(-.45f,.45f)).normalized;
-                else if (wall) dir = new Vector3(lateral%2==0 ? 1 : -1,Random.Range(-.19f,.34f),Random.Range(-.5f,.5f)).normalized;
-                float range = up ? 6.5f : wall ? 5.5f : Random.Range(1.5f,3.4f)*scale;
-                bool contact = PortFX.Surface(origin,dir,range,out var hit);
-                Vector3 end = contact ? hit.point : origin+dir*range;
-                float travel = Vector3.Distance(origin,end)/Random.Range(10f,18f);
-                drops[count++] = new Drop {
-                    from=origin, to=end, normal=hit.normal, duration=Mathf.Max(.025f,travel),
-                    size=Random.Range(.012f,.031f)*scale,
-                    mark=contact && (up || wall || i%7==0) ? Random.Range(wall ? .32f : .13f,wall ? .57f : .42f)*scale : 0
-                };
-                if (!contact || hit.normal.y>-.4f || end.y<2.65f || drops[count-1].mark<=0) continue;
-                Vector3 top = end + Vector3.down*.035f;
-                if (!PortFX.Surface(top,Vector3.down,8f,out var floor)) continue;
-                PortFX.CeilingLeak(top,floor.point,travel);
-            }
-        }
-
-        void Update()
-        {
-            age += Time.deltaTime;
-            bool active = false;
-            for (int i=0;i<count;i++)
-            {
-                ref Drop d = ref drops[i];
-                if (d.done) continue;
-                active = true;
-                float t = age/d.duration;
-                if (t>=1)
-                {
-                    if (d.mark>0) PortFX.Spot(d.to,d.normal,d.mark);
-                    d.done = true;
-                    continue;
-                }
-                Vector3 pos = Vector3.Lerp(d.from,d.to,t);
-                Vector3 size = Vector3.one*d.size;
-                Graphics.DrawMesh(PortFX.SplashCube,Matrix4x4.TRS(pos,Quaternion.identity,size),PortFX.SplashMaterial,0);
-            }
-            if (!active) Destroy(gameObject);
         }
     }
     // Tween: ölçek 0,15 -> 1, EASE_OUT + TRANS_CUBIC
