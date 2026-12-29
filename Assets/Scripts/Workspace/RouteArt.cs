@@ -3,8 +3,15 @@ using System.Collections.Generic;
 using Hegemony.Port;
 
 // Artwork stays in the F6 scene. Only architecture and collision have depth.
-public sealed class RouteArt : MonoBehaviour
+public sealed partial class RouteArt : MonoBehaviour
 {
+    // Karantina koridorundaki kopuk, sallanan hatlar (LooseCables dosyanın sonunda).
+    void LiveWires(){
+        var go=new GameObject("R02 • Kopuk hatlar",typeof(MeshFilter),typeof(MeshRenderer));
+        go.transform.SetParent(art,false);
+        go.AddComponent<LooseCables>().Setup(walk,grateMaterial);
+    }
+
     GroundWalk walk;
     Shader shader;
     readonly List<Object> assets = new List<Object>();
@@ -24,6 +31,7 @@ public sealed class RouteArt : MonoBehaviour
                 && Vector3.Dot(terminal.forward,delta)>0f;
         }
     }
+    public Vector3 PanelPoint => terminal ? terminal.position : Vector3.zero;
     public bool UsePanel() {
         if(!AtPanel || MapTaken) return false;
         MapTaken=true;
@@ -31,11 +39,44 @@ public sealed class RouteArt : MonoBehaviour
         HelmetHud.Notice("Zemin kat planı vizöre aktarıldı",2.7f);
         return true;
     }
+    // Kayıttan başlarken plan zaten alınmıştır.
+    internal void LinkMap(){MapTaken=true;if(display)display.SetFloat("_Linked",1);}
     public void Setup(GroundWalk owner)
     {
         walk=owner;
         shader=Resources.Load<Shader>("RouteDisplay");
         art=new GameObject("Zemin • 2D yüzeyler").transform;
+        AtriumSurface.Build(art,assets);
+        HallKit.Install(walk,art,assets);
+        if(walk.workersPanel)OfferingDetails();
+        if(walk.lockerBody)LockerInterior();
+        if(walk.coldDoor){
+            var marks=Plane("S16B • İç kapı izleri",Resources.Load<Texture2D>("S16B"),
+                walk.coldStart+new Vector3(-.29f,.456f,-.124f),0,.65f,.65f,16);
+            marks.SetParent(walk.coldDoor,true);
+            for(int side=-1;side<=1;side+=2){
+                var mist=Plane("R10 • Zemin sisi",Texture2D.whiteTexture,
+                    new Vector3(25+side*2.89f,.102f,41.4f),0,3.25f,.224f,19);
+                mist.GetComponent<Renderer>().sharedMaterial.SetFloat("_Linked",.32f);
+                faces.Add(mist);
+            }
+            var first=FoldBody("S16 • Teknisyen", "S16",new Vector3(22,.565f,41),95,1120,.958f,
+                (758,0,-.444f),(603,.009f,-.202f),(487,.07f,-.048f),(331,.31f,.108f),(194,.37f,.342f));
+            var second=FoldBody("S16 • Teknisyen II", "S16",new Vector3(28,.565f,41),1120,95,.932f,
+                (758,0,-.424f),(611,.014f,-.225f),(466,.065f,.013f),(364,.245f,.143f),(194,.299f,.42f));
+            if(first){faces.Remove(first);first.rotation=Quaternion.Euler(0,-90,0);}
+            if(second){
+                faces.Remove(second);second.rotation=Quaternion.Euler(0,90,0);
+                second.GetComponent<Renderer>().sharedMaterial.SetFloat("_Linked",1);
+            }
+        }
+        RefineryDisplay();
+        if(GameObject.Find("R09  Arıtma")){
+            // The near glove and boot rest on the floor. The visor and bent knee rise above it.
+            FoldBody("S15 / Arıtma işçisi","S15",new Vector3(21.55f,.021f,51.88f),
+                72,1080,.98f,(756,0,-.48f),(558,0,-.096f),(495,.025f,.018f),
+                (414,.145f,.113f),(198,.48f,.36f));
+        }
         var tile=GameObject.Find("Module2");
         if(tile && tile.TryGetComponent<MeshRenderer>(out var floor) && floor.sharedMaterial)
             Shader.SetGlobalTexture("_RouteTile",floor.sharedMaterial.mainTexture);
@@ -45,25 +86,51 @@ public sealed class RouteArt : MonoBehaviour
         Poster();
         Signs();
         foreach(var d in walk.doors) {
-            if(d.name=="Yeşil")greenDoor=d.transform;
+            if(d.name=="Yeşil"){
+                greenDoor=d.transform;
+                foreach(var r in greenDoor.GetComponentsInChildren<Renderer>(true)){
+                    if(!r.sharedMaterial || !r.sharedMaterial.HasProperty("_LevelOne"))continue;
+                    var props=new MaterialPropertyBlock();
+                    r.GetPropertyBlock(props);
+                    props.SetFloat("_LevelOne",1);
+                    r.SetPropertyBlock(props);
+                }
+            }
             if(d.name=="Bakım")serviceDoor=d.transform;
         }
         var reader=new Canvas(130,18);
-        reader.Box(0,0,130,18,ink);reader.Box(2,2,27,14,mint);
-        reader.Text(10,6,"01",ink);reader.Text(36,6,"KART GEREKLİ",mint);
-        for(int i=0;i<5;i++)reader.Box(116+i*2,5,1,8,cyan);
-        accessPanel=Plane("Seviye 1",Finish(reader),new Vector3(-2,4.05f,39.49f),0,2.15f,.30f);
+        reader.Box(0,0,130,18,ink);reader.Box(2,2,27,14,levelOne);
+        reader.Text(10,6,"01",ink);reader.Text(36,6,"KART GEREKLİ",levelOne);
+        for(int i=0;i<5;i++)reader.Box(116+i*2,5,1,8,levelOne);
+        accessPanel=Plane("Seviye 1",Finish(reader),new Vector3(-2,4.29f,39.10f),0,1.6f,.222f);
         Notes();
         Bodies();
-        Furnish();
+        DispatchCard();
+        WestSigns();
+        if(walk.oathReady)OathPlate();
+        if(walk.brochureReady)Brochure();
+        FinalRoute();
         Projections();
         Directives();
+        Furnish();
+        LiveWires();
         var markers=GameObject.Find("İşaretler");
         if(markers)foreach(Transform t in markers.transform) {
             Vector3 p=t.position;
             bool resource=t.name=="Öz" || t.name=="Cephane";
             if(resource)Resource(t);
-            if((resource || (p.z>3 && p.z<40 && p.x>=-3 && p.x<28 && t.name!="Priz")) && t.TryGetComponent<Renderer>(out var r))hidden.Add(r);
+            bool refineryNote=t.name=="Kayıt" && ((p.x==32 && (p.z==54 || p.z==55)) || (p.x==23 && p.z==65 && walk.lockerBody));
+            if(t.name=="Kayıt" && p.x==42 && p.z==68 && walk.workersPanel)refineryNote=true;
+            if(p.z>=99 && p.z<=102 && p.x>26 && p.x<=33 && (t.name=="Kayıt" || t.name=="Kart" || t.name=="Priz"))refineryNote=true;
+            if(walk.brochureReady && t.name=="Kayıt" && p.x==-19 && p.z==60){
+                t.position=walk.brochurePos;
+                refineryNote=true;
+            }
+            if(walk.oathReady && t.name=="Kayıt" && p.x==-24 && p.z==83){
+                t.position=new Vector3(-16.58f,1.356f,75);
+                refineryNote=true;
+            }
+            if((resource || refineryNote || (p.z>3 && p.z<40 && p.x>=-3 && p.x<28 && t.name!="Priz")) && t.TryGetComponent<Renderer>(out var r))hidden.Add(r);
         }
         foreach(var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
             if(r.name.StartsWith("P1 •"))r.gameObject.SetActive(false);
@@ -96,7 +163,6 @@ public sealed class RouteArt : MonoBehaviour
         }
     }
     void LateUpdate(){
-        if(Input.GetKeyDown(KeyCode.F4))annotations=!annotations;
         Refresh();
     }
     void OnDestroy(){
@@ -128,7 +194,7 @@ public sealed class RouteArt : MonoBehaviour
         {'.',"00000000000606"},{'>',"00080402040800"},{'+',"0004041F040400"}
     };
     static Color32 C(uint rgb,byte a=255)=>new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,a);
-    static readonly Color32 mint=C(0x68ffd3),cyan=C(0x43dcef),white=C(0xd6fff5),dim=C(0x247986),ink=C(0x031924,235),amber=C(0xffb559);
+    static readonly Color32 levelOne=C(0x1fff29),mint=C(0x68ffd3),cyan=C(0x43dcef),white=C(0xd6fff5),dim=C(0x247986),ink=C(0x031924,235),amber=C(0xffb559);
     sealed class Canvas {
         public int w,h;public Color32[] px;
         public Canvas(int width,int height){w=width;h=height;px=new Color32[w*h];}
@@ -174,17 +240,17 @@ public sealed class RouteArt : MonoBehaviour
         a.Text(14,44,"HOŞ GELDİNİZ",white,2);
         a.Text(14,72,"KARANTİNA  /  GİRİŞ",cyan);
         a.Box(14,89,177,1,dim);
-        a.Text(15,102,"01",mint,2);a.Text(48,102,"ANA HAL",white);a.Text(48,115,"DÜZ İLERLEYİN",cyan);
+        a.Text(15,102,"01",levelOne,2);a.Text(48,102,"ANA HAL",white);a.Text(48,115,"DÜZ İLERLEYİN",cyan);
         a.Text(15,137,">",mint,2);a.Text(48,136,"GÜVENLİK",white);a.Text(48,149,"SAĞDA / BAKIM GEÇİDİ",cyan);
         a.Box(203,39,1,129,dim);
         for(int x=214;x<344;x+=5)for(int y=39;y<170;y+=5)a.Box(x,y,1,1,dim);
         a.Outline(218,43,117,28,cyan);a.Text(258,54,"ANA HAL",mint);
         a.Outline(230,70,17,95,mint);a.Outline(246,99,36,31,cyan);
         a.Outline(281,99,31,31,dim);a.Outline(258,135,37,31,dim);a.Outline(294,135,33,31,dim);
-        a.Box(247,110,8,5,mint);a.Box(236,73,5,70,mint);
+        a.Box(247,110,8,5,levelOne);a.Box(236,73,5,70,levelOne);
         a.Box(233,142,11,11,white);a.Box(235,144,7,7,ink);a.Box(237,146,3,3,mint);
         a.Text(258,111,"GÜV",white);a.Text(257,82,"SV 01",mint);
-        a.Box(9,177,334,18,C(0x0c474c));a.Text(16,183,"SEVİYE 1 KART GEREKLİ",white);
+        a.Box(9,177,334,18,C(0x0c474c));a.Text(16,183,"SEVİYE 1 KART GEREKLİ",levelOne);
         a.Text(213,183,"KAT PLANI  /  E",mint);
         return Finish(a);
     }
@@ -202,7 +268,7 @@ public sealed class RouteArt : MonoBehaviour
         Sign("2D / "+n,new Vector3(x,y,z),0,.011f*(n.Length*6+52),amber,true);
     }
     void Signs(){
-        Sign("01 / ANA HAL",new Vector3(-2,4.94f,39.37f),0,2.36f,mint);
+        Sign("01 / ANA HAL",new Vector3(-2,4.98f,39.19f),0,2.36f,levelOne);
         servicePanel=Sign("BAKIM / GÜVENLİK",new Vector3(1.42f,2.7f,23),90,1.8f,amber);
         Sign("ARŞİV",new Vector3(17.36f,2.84f,10),90,1.68f,amber);
         Sign("GÜVENLİK",new Vector3(7,2.94f,15.49f),0,1.76f,cyan);
@@ -216,6 +282,7 @@ public sealed class RouteArt : MonoBehaviour
         public Transform icon;
         public string title;
         public float seenAt=-10, lastVisible=-10;
+        public int kind, amount;      // 0 Öz, 1 zırh, 2 pompalı, 3 tüfek
     }
     readonly List<Supply> supplies=new List<Supply>();
     public Supply Detected { get; private set; }
@@ -231,18 +298,7 @@ public sealed class RouteArt : MonoBehaviour
         bool focus=false;
         foreach(var item in supplies){
             if(!item.icon || !item.icon.gameObject.activeInHierarchy)continue;
-            if(!walk.CombatBlocked && Vector3.Distance(walk.transform.position,item.icon.position+Vector3.up*.7f)<.92f){
-                int slot=item.title=="ÖZ"?0:item.title=="POMPALI FİŞEĞİ"?2:3;
-                int gain=slot==0?Mathf.Min(25,100-(int)walk.player.currentHealth):
-                    Mathf.Min(slot==2?6:30,walk.player.MaxAmmo(slot)-walk.player.Ammo(slot));
-                if(gain>0){
-                    if(slot==0)walk.player.Heal(gain,0);
-                    else walk.player.AddAmmo((PortPlayer.State)slot,gain);
-                    HelmetHud.Notice(item.title+"  +"+gain,1.2f);
-                    item.icon.gameObject.SetActive(false);
-                    continue;
-                }
-            }
+            if(!walk.CombatBlocked && Vector3.Distance(walk.transform.position,item.icon.position+Vector3.up*.7f)<.92f && TryTake(item))continue;
             Vector3 point=item.icon.position;
             Vector3 delta=point-cam.transform.position;
             float dist=delta.magnitude;
@@ -269,27 +325,11 @@ public sealed class RouteArt : MonoBehaviour
         bool oz=marker.name=="Öz", rifle=!oz && (pos.x>21 || pos.z>80);
         if(rifle && pos.z<30)pos.x=21.57f;
         pos.y-=oz?.16f:.34f;
-        var a=new Canvas(40,28);
-        var shell=C(0xff5142);var cap=C(0xebba71);
-        var c=oz?mint:rifle?cap:shell;
-        if(oz){
-            a.Box(10,3,20,24,ink);a.Box(13,0,14,4,dim);a.Box(12,6,16,16,dim);
-            a.Box(14,7,12,14,mint);a.Box(15,8,2,11,white);
-            a.Box(10,11,20,5,ink);a.Box(18,8,4,11,ink);a.Box(15,12,10,3,mint);
-            a.Box(12,24,16,1,cyan);
-        }else{
-            a.Box(1,9,38,17,ink);a.Box(2,23,36,3,C(0x495264));
-            for(int i=0;i<(rifle?6:4);i++){
-                int x=3+i*(rifle?6:9),w=rifle?5:7;
-                a.Box(x,4,w,14,C(0x465060));a.Box(x,6,w,4,c);a.Box(x+1,4,1,11,white);
-                a.Box(x,16,w,2,cap);a.Box(x+1,rifle?1:3,w-2,rifle?4:1,c);
-            }
-            a.Box(3,20,34,2,c);a.Box(16,19,8,5,dim);
-        }
         string name=oz?"ÖZ":rifle?"TÜFEK MERMİSİ":"POMPALI FİŞEĞİ";
-        var t=Plane("Kaynak • "+name,Finish(a),pos,0,.52f,.364f);
+        int kind=oz?0:rifle?3:2;
+        var t=Plane("Kaynak • "+name,SupplyIcon(kind),pos,0,.52f,.364f);
         faces.Add(t);
-        supplies.Add(new Supply {icon=t,title=name});
+        supplies.Add(new Supply {icon=t,title=name,kind=kind,amount=oz?25:rifle?30:6});
     }
 
     void Notes(){
@@ -311,31 +351,48 @@ public sealed class RouteArt : MonoBehaviour
         Note("YEŞİL KART",17.88f,1.59f,24.12f);
         Note("TÜFEK",21.85f,1.58f,20);
     }
+    void OathPlate(){
+        var a=new Canvas(146,40);
+        a.Text(8,5,"SADAKAT YEMİNİ",C(0xedc68b));
+        for(int i=0;i<4;i++)a.Box(8,17+i*5,77-i*5,2,C(0x857663));
+        for(int j=0;j<18;j++)a.Box(6+j*4,28-j/4,5,2,C(0x292530));
+        a.Text(81,24,"ÖZ ONLARIN",C(0xe6d8b6));
+        Plane("N6 • Kazınmış plaket",Finish(a),new Vector3(-16.558f,1.356f,75),90,1.69f,.456f);
+    }
+    void DispatchCard(){
+        var gold=C(0xffd224);
+        var pass=new Canvas(56,36);
+        pass.Box(1,1,54,34,C(0x98600f));pass.Outline(1,1,54,34,gold);
+        pass.Box(2,3,52,7,gold);pass.Box(3,13,50,20,C(0x2e200b));
+        pass.Text(6,17,"02",gold,2);
+        for(int i=0;i<6;i++)pass.Box(33+i*3,16,1,12,gold);
+        walk.dispatchCard=Plane("Kart 02",Finish(pass),new Vector3(27.16f,5.032f,100.74f),0,.49f,.315f);
+        faces.Add(walk.dispatchCard);
+    }
     void Bodies(){
         var set=PortData.Root.soldier.sprite;
         var anim=System.Array.Find(set.anims,a=>a.name=="death");
         if(anim==null)return;
         var f=anim.frames[anim.frames.Length-1];var tex=PortData.Tex(set.sheet);
-        var uv=PortData.UV(tex,f.sx+f.rx,f.sy+f.ry,f.rw,f.rh);
-        foreach(var p in new[]{new Vector3(-1.17f,.095f,24.95f),new Vector3(.39f,.095f,26.15f),new Vector3(9.11f,.14f,12.32f),new Vector3(13.56f,.14f,7.33f),new Vector3(12.12f,.04f,-41.65f)}){
-            var t=Plane("2D • Asker",tex,p,0,1.64f,1.64f*f.rh/f.rw,3);
+        int bodyRows=f.bb>=f.ry?Mathf.Min(f.rh,f.bb+1-f.ry):f.rh;
+        var uv=PortData.UV(tex,f.sx+f.rx,f.sy+f.ry,f.rw,bodyRows);
+        foreach(var p in new[]{new Vector3(-1.17f,.095f,24.95f),new Vector3(.39f,.095f,26.15f),new Vector3(9.11f,.14f,12.32f),new Vector3(13.56f,.14f,7.33f)}){
+            var t=Plane("2D • Asker",tex,p,0,1.64f,1.64f*bodyRows/f.rw,3);
             t.position+=Vector3.up*(t.localScale.y*.5f);
             var mat=t.GetComponent<Renderer>().sharedMaterial;
             mat.mainTextureScale=uv.size;mat.mainTextureOffset=uv.position;
             faces.Add(t);
-            var stain=PortFX.Stain("Yüzey izi",p-Vector3.up*.018f,Vector3.up,p.z,new Vector2(1.96f,1.32f),new Color(.42f,.3f,.36f,.8f));
-            stain.transform.SetParent(art);
         }
-        var card=new Canvas(56,36);card.Box(1,1,54,34,ink);card.Outline(1,1,54,34,mint);
-        card.Box(2,3,52,7,mint);card.Text(6,17,"01",white,2);
-        for(int i=0;i<6;i++)card.Box(33+i*3,16,1,12,mint);
+        var card=new Canvas(56,36);card.Box(1,1,54,34,C(0x08741b));card.Outline(1,1,54,34,levelOne);
+        card.Box(2,3,52,7,levelOne);card.Box(3,13,50,20,C(0x05240a));card.Text(6,17,"01",white,2);
+        for(int i=0;i<6;i++)card.Box(33+i*3,16,1,12,levelOne);
         accessCard=Plane("Kart 01",Finish(card),new Vector3(18,1.22f,24),0,.48f,.31f);
         faces.Add(accessCard);
         var icon=HelmetHud.WeaponSymbol(3);assets.Add(icon);
         rifleIcon=Plane("Makineli tüfek",icon,new Vector3(20.94f,.87f,20),90,1.38f,.46f);
         weaponFaces.Add(rifleIcon);
         var ok=new Canvas(130,18);
-        ok.Box(0,0,130,18,ink);ok.Text(12,6,"ERİŞİM ONAYLANDI",mint);
+        ok.Box(0,0,130,18,ink);ok.Text(12,6,"ERİŞİM ONAYLANDI",levelOne);
         unlocked=Finish(ok);
     }
 
@@ -473,7 +530,7 @@ public sealed class RouteArt : MonoBehaviour
     void Directives(){
         void Board(float z,bool west,string heading,string line,string footer,bool alert=false){
             var a=new Canvas(256,112);
-            var accent=alert?C(0xff643e):mint;
+            var accent=alert?C(0xff643e):heading=="ANA HAL  /  01"?levelOne:mint;
             a.Box(0,0,256,112,C(0x03131f,214));
             a.Box(0,0,4,112,accent);a.Box(10,20,236,1,accent);
             a.Text(12,7,"VEYRA  //  KARANTİNA",accent);
@@ -481,7 +538,9 @@ public sealed class RouteArt : MonoBehaviour
             a.Text(12,57,line,accent);
             a.Text(12,75,footer,white);
             for(int i=0;i<23;i++)a.Box(12+i*10,96,6,5,accent);
-            directives.Add(Plane(heading,Finish(a),new Vector3(west?-4.18f:.18f,2.2f,z),west?-69:69,3.52f,1.54f,alert?10:9));
+            var screen=Plane(heading,Finish(a),new Vector3(west?-4.18f:.18f,2.2f,z),west?-69:69,3.52f,1.54f,alert?10:9);
+            directives.Add(screen);
+            ProjectionFan(screen,alert);
         }
         Board(8.9f,false,"YERLİ PERSONEL","KİMLİĞİNİZİ HAZIRLAYIN","ATANAN HATTI İZLEYİN");
         Board(12.6f,true,"ERİŞİM SINIFLARI","01 / PERSONEL     02 / YETKİLİ","03 / MERKEZ");
@@ -516,6 +575,131 @@ public sealed class RouteArt : MonoBehaviour
             for(int j=-1;j<=1;j+=2)
                 bars.Add(Piece(metal,new Vector3(-4.53f,2.72f,z+j*.68f),new Vector3(.06f,1.57f,.07f)));
         }
+        BuildHatches();
+    }
+    // ---- tavan menfezleri. Önce titrer, sonra çubukları kopup dökülür, yerinde karanlık bir delik kalır.
+    sealed class CeilingHatch {
+        public Vector3 at;              // ızgaranın orta noktası
+        public float width,depth;
+        public Transform old;           // sahnede hazır duran kapak varsa kırılınca gizlenir
+        public bool broken,deck;
+        public float Floor=>deck?GroundWalk.Deck:0;
+        public readonly List<Transform> bars=new List<Transform>();
+    }
+    readonly List<CeilingHatch> hatches=new List<CeilingHatch>();
+    Mesh shaftDark;
+    // 0 ve 1: dolum salonu, köprü inerken. 2: koğuş.
+    void BuildHatches(){
+        shaftDark=TintCube(C(0x04070b));
+        foreach(var p in new[]{new Vector3(30.6f,5.46f,68.2f),new Vector3(25.4f,5.46f,63.3f)}){
+            var h=new CeilingHatch{at=p,width=1.7f,depth=1.7f};
+            hatches.Add(h);
+            // Tavandan sarkan kanal ağzı
+            foreach(int s in new[]{-1,1}){
+                Piece(metal,p+new Vector3(s*.93f,.26f,0),new Vector3(.12f,.60f,1.98f));
+                Piece(metal,p+new Vector3(0,.26f,s*.93f),new Vector3(1.98f,.60f,.12f));
+                Piece(metal,p+new Vector3(s*.93f,-.03f,0),new Vector3(.20f,.07f,2.06f));
+                Piece(metal,p+new Vector3(0,-.03f,s*.93f),new Vector3(2.06f,.07f,.20f));
+            }
+            Piece(shaftDark,p+Vector3.up*.44f,new Vector3(1.8f,.06f,1.8f));
+            Bars(h);
+        }
+        hatches.Add(new CeilingHatch{at=new Vector3(10.615f,2.955f,10),width=2.02f,depth=1.26f,old=walk.dorm?walk.dorm.grate:null});
+    }
+    // 0 çelik, 1 kıvılcım, 2 toz, 3 karanlık. Üst kattaki menfez o katın ışığını alır.
+    Transform Put(CeilingHatch h,int kind,Vector3 p,Vector3 size){
+        var t=Piece(h.deck?deckCube[kind]:kind==0?metal:kind==1?spark:kind==2?dust:shaftDark,p,size);
+        if(h.deck)t.GetComponent<MeshRenderer>().sharedMaterial=deckMetal;
+        return t;
+    }
+    void Bars(CeilingHatch h){
+        for(int i=0;i<8;i++)h.bars.Add(Put(h,0,h.at+new Vector3(0,0,(i-3.5f)*h.depth/8),new Vector3(h.width,.05f,.085f)));
+        foreach(int s in new[]{-1,1})h.bars.Add(Put(h,0,h.at+new Vector3(s*h.width*.27f,.045f,0),new Vector3(.075f,.05f,h.depth)));
+    }
+    public Vector3 HatchPoint(int i)=>hatches[i].at;
+    public void ShakeHatch(int i,float seconds){
+        if(i<hatches.Count && !hatches[i].broken)StartCoroutine(Rattle(hatches[i],seconds));
+    }
+    System.Collections.IEnumerator Rattle(CeilingHatch h,float seconds){
+        var home=new List<Vector3>();
+        foreach(var bar in h.bars)home.Add(bar.position);
+        float next=0;
+        for(float t=0;t<seconds && !h.broken;t+=Time.deltaTime){
+            // Üç vuruş: aralarda kısa sessizlik
+            float hit=Mathf.Repeat(t/seconds*3,1)<.55f?1:0;
+            for(int k=0;k<h.bars.Count;k++)h.bars[k].position=home[k]+Vector3.up*(hit*.03f*Mathf.Sin(t*83+k));
+            if(hit>0 && t>=next){next=t+.05f;Chip(h,false,.4f);}
+            yield return null;
+        }
+        if(!h.broken)for(int k=0;k<h.bars.Count;k++)h.bars[k].position=home[k];
+    }
+    public void BreakHatch(int i){
+        if(i>=hatches.Count || hatches[i].broken)return;
+        var h=hatches[i];
+        h.broken=true;
+        if(h.old){
+            foreach(var r in h.old.GetComponentsInChildren<Renderer>())r.forceRenderingOff=true;
+            Piece(shaftDark,h.at+Vector3.up*.02f,new Vector3(h.width,.02f,h.depth));
+            foreach(int s in new[]{-1,1}){            // boş çerçeve yerinde kalır
+                Piece(metal,h.at+new Vector3(s*(h.width*.5f+.03f),0,0),new Vector3(.08f,.11f,h.depth+.12f));
+                Piece(metal,h.at+new Vector3(0,0,s*(h.depth*.5f+.03f)),new Vector3(h.width+.12f,.11f,.08f));
+            }
+            Bars(h);
+        }
+        for(int k=0;k<h.bars.Count;k++){
+            if(k==0 || k==6)StartCoroutine(Dangle(h.bars[k],k==0?1:-1));     // iki çubuk bir ucundan asılı kalır
+            else StartCoroutine(Tumble(h.bars[k],h.at,k,h.Floor));
+        }
+        for(int k=0;k<34;k++)Chip(h,k%4==0,1);
+    }
+    void Chip(CeilingHatch h,bool hot,float power){
+        var p=h.at+new Vector3(Random.Range(-.45f,.45f)*h.width,-.05f,Random.Range(-.45f,.45f)*h.depth);
+        StartCoroutine(Crumb(Put(h,hot?1:2,p,Vector3.one*(hot?.035f:Random.Range(.04f,.09f))),power,h.Floor));
+    }
+    System.Collections.IEnumerator Crumb(Transform t,float power,float ground){
+        Vector3 start=t.position,size=t.localScale,v=new Vector3(Random.Range(-2.6f,2.6f)*power,Random.Range(-3.2f,.4f)*power,Random.Range(-2.6f,2.6f)*power);
+        float life=Random.Range(.35f,.8f);
+        for(float a=0;a<life;a+=Time.deltaTime){
+            var p=start+v*a-Vector3.up*(5.5f*a*a);
+            p.y=Mathf.Max(ground+.04f,p.y);
+            t.position=p;t.localScale=size*(1-a/life*.8f);
+            yield return null;
+        }
+        Destroy(t.gameObject);
+    }
+    System.Collections.IEnumerator Dangle(Transform t,int side){
+        // Dönme noktası çubuğun bir ucu
+        Vector3 pivot=t.position+Vector3.right*(side*t.localScale.x*.5f);
+        // Kopan parça kısa kalır, baş hizasına sarkmaz.
+        t.localScale=new Vector3(.72f,t.localScale.y,t.localScale.z);
+        var arm=Vector3.left*(side*.36f);
+        for(float a=0;a<2.2f;a+=Time.deltaTime){
+            float angle=side*(74+26*Mathf.Exp(-a*2.1f)*Mathf.Sin(a*9))*Mathf.Min(1,a*7);
+            var q=Quaternion.Euler(0,0,angle);
+            t.rotation=q;t.position=pivot+q*arm;
+            yield return null;
+        }
+    }
+    System.Collections.IEnumerator Tumble(Transform t,Vector3 from,int k,float ground){
+        Vector3 p=t.position,away=p-from;away.y=0;
+        Vector3 v=away.normalized*Random.Range(.6f,2f)+new Vector3(Random.Range(-1.3f,1.3f),Random.Range(-3f,-1f),Random.Range(-1.3f,1.3f));
+        Vector3 axis=Random.onUnitSphere;
+        var spin=Quaternion.identity;
+        float floor=ground+.04f+k*.007f,rate=Random.Range(260f,620f);
+        bool bounced=false;
+        for(float a=0;a<3;a+=Time.deltaTime){
+            v+=Vector3.down*(14*Time.deltaTime);
+            p+=v*Time.deltaTime;
+            spin=Quaternion.AngleAxis(rate*Time.deltaTime,axis)*spin;
+            if(p.y<=floor){
+                p.y=floor;
+                if(bounced)break;
+                bounced=true;v=new Vector3(v.x*.5f,-v.y*.24f,v.z*.5f);rate*=.5f;
+            }
+            t.position=p;t.rotation=spin;
+            yield return null;
+        }
+        t.position=p;t.rotation=Quaternion.Euler(0,Random.Range(0,360f),0);
     }
     public void BreakVent(float z){
         if(!grates.TryGetValue(z,out var bars))return;
@@ -550,19 +734,43 @@ public sealed class RouteArt : MonoBehaviour
         t.rotation=end;t.position=new Vector3(start.x+velocity.x*duration,floor,start.z+velocity.z*duration);
     }
 
-    public Transform HatchSign()=>Sign("VEYRA   /   01",new Vector3(-4,-.24f,-68.76f),0,1.25f,cyan);
+    public void SurfaceFiber(Vector3 pos,float size,float yaw){
+        var vine=Plane("A18 / Lif",Resources.Load<Texture2D>("YardKit/A18"),pos,0,size,size,15);
+        vine.rotation=Quaternion.Euler(90,yaw,0);
+    }
+    // The same projection crosses the flat runway and the tilted crater ramp.
+    void Skid(Vector3 site,float yaw,float length,Texture2D image){
+        Vector3 forward=Quaternion.Euler(0,yaw,0)*Vector3.back;
+        Vector3 along=Quaternion.Euler(0,-12,0)*forward;
+        Vector3 across=Vector3.Cross(along,Vector3.up);
+        var origin=site-forward*(length*.192f);
+        float extent=length*.59f;
+        var mark=Plane("A17 / Sürüklenme",image,origin,0,1,1,14);
+        var mesh=new Mesh{name="A17 / Pist eğimi"};assets.Add(mesh);
+        var v=new List<Vector3>();var uv=new List<Vector2>();var tri=new List<int>();
+        void Row(float z){
+            int n=v.Count;
+            for(int j=0;j<2;j++){
+                var point=new Vector3(origin.x+(2*j-1)*extent,.032f+Mathf.Clamp((z+54)*.25f,-2,0),z);
+                var delta=point-origin;
+                v.Add(delta);
+                uv.Add(new Vector2(.5f+Vector3.Dot(delta,along)/length,
+                    .5f+Vector3.Dot(delta,across)/(length*.5625f)));
+            }
+            if(n>0)tri.AddRange(new[]{n-2,n,n+1,n-2,n+1,n-1});
+        }
+        Row(origin.z-extent);
+        foreach(float boundary in new[]{-62f,-54f})
+            if(Mathf.Abs(origin.z-boundary)<extent)Row(boundary);
+        Row(origin.z+extent);
+        mesh.SetVertices(v);mesh.SetUVs(0,uv);mesh.SetTriangles(tri,0);mesh.RecalculateBounds();
+        mark.GetComponent<MeshFilter>().sharedMesh=mesh;
+    }
     public void BattleRemains(){
         var rand=new System.Random(263);
-        var scorch=new Canvas(96,80);
-        for(int y=0;y<80;y++)for(int x=0;x<96;x++){
-            float radius=new Vector2((x-48)/46f,(y-40)/38f).magnitude;
-            if(radius+.34f*(float)rand.NextDouble()<1)
-                scorch.Box(x,y,1,1,C(0x0b0b11,(byte)(205*(1-radius*.68f))));
-        }
-        var stain=Finish(scorch);
+        var skid=Resources.Load<Texture2D>("YardKit/A17");
         foreach(Vector3 site in new[]{new Vector3(7,-.5f,-56),new Vector3(-11,0,-43),new Vector3(10,0,-21)}){
-            var mark=Plane("İs / çarpma izi",stain,site+Vector3.up*.035f,0,7.9f,8.4f);
-            mark.rotation=Quaternion.Euler(site.z< -54?76:90,0,0);
+            Skid(site,site.z< -54?149:site.x<0?-43:36,site.z< -54?12:site.x<0?8:7,skid);
             var smoke=new Canvas(76,148);
             for(int j=0;j<29;j++){
                 float k=j/28f;
@@ -621,8 +829,6 @@ public sealed class RouteArt : MonoBehaviour
         yardLog.gameObject.SetActive(true);
     }
     public void PostSigns(){
-        Sign("03 / NÖBET",new Vector3(7.72f,3.64f,-41),-90,2.74f,amber);
-        Sign("03 / NÖBET",new Vector3(11.45f,3.18f,-36.14f),180,3.62f,amber);
         var field=new Canvas(128,88);
         field.Box(4,4,120,70,C(0x041629,154));
         field.Outline(4,4,120,70,dim);
@@ -638,7 +844,7 @@ public sealed class RouteArt : MonoBehaviour
         for(int j=0;j<8;j++)field.Box(99,22+6*j,10+(j*3)%11,2,j==5?amber:mint);
         for(int j=0;j<13;j++)field.Box(18+3*j,75+j,92-6*j,1,C(0x55caff,(byte)(18+10*j)));
         Plane("Taret / Tanı hologramı",Finish(field),new Vector3(.34f,2.18f,-36),90,1.48f,1.04f,8);
-        Sign("VEYRA  /  ÖZ HASAT KOMPLEKSİ",new Vector3(0,8,-9.02f),0,9.2f,mint);
+        Sign("VEYRA  /  ÖZ HASAT KOMPLEKSİ",new Vector3(0,10.94f,-9.012f),0,9.2f,mint);
         var badge=new Canvas(72,86);
         badge.Box(0,0,72,86,C(0x1a222b));badge.Outline(1,1,70,84,C(0x747882));
         for(int i=0;i<7;i++)for(int j=0;j<6;j++)
@@ -646,8 +852,8 @@ public sealed class RouteArt : MonoBehaviour
         badge.Text(10,18,"03",C(0xbac4c2),5);
         badge.Box(7,59,58,2,C(0x973421));badge.Text(10,68,"DIŞ SAHA",white);
         var marker=Finish(badge);
-        Plane("Kule kimliği",marker,new Vector3(11.5f,2.1f,-45.88f),0,2.68f,3.19f,4);
-        Plane("Kule kimliği",marker,new Vector3(7.44f,1.01f,-43.89f),-90,1.31f,1.58f,4);
+        Plane("Kule kimliği",marker,new Vector3(11.5f,.88f,-45.54f),0,.61f,.74f,4);
+        Plane("Kule kimliği",marker,new Vector3(7.748f,.88f,-43.45f),-90,.63f,.76f,4);
         var chevron=new Canvas(96,18);
         for(int i=0;i<8;i++)for(int j=0;j<14;j++)
             chevron.Box(2+i*12+j/2,2+j,6,1,C(0xd09134,217));
@@ -655,23 +861,47 @@ public sealed class RouteArt : MonoBehaviour
         foreach(int side in new[]{-1,1}){
             var tape=Plane("Giriş hattı",warning,new Vector3(2.26f*side,.039f,-10.4f),0,3.94f,.7f,4);
             tape.rotation=Quaternion.Euler(90,0,0);
-            Plane("Kaide ikazı",warning,new Vector3(8*side,1.18f,-30.37f),0,1.32f,.22f,4);
+            Plane("Kaide ikazı",warning,new Vector3(8*side,1.18f,-30.204f),0,1.32f,.22f,4);
         }
-        Sign("ACİL KİLİT",new Vector3(4.35f,2.42f,-9.3f),0,1.44f,cyan);
     }
+    Transform FoldBody(string label,string path,Vector3 point,float left,float right,float halfWidth,
+                  params (float row,float y,float z)[] rows){
+        var texture=Resources.Load<Texture2D>(path);
+        if(!texture)return null;
+        var guard=Plane(label,texture,point,0,1,1,16);
+        // Continuous UVs across the floor, bent torso and helmet. Local -Z faces the viewer.
+        var folded=new Mesh{name=label+" / Zemin kıvrımı"};assets.Add(folded);
+        var vertices=new List<Vector3>();var uv=new List<Vector2>();var indices=new List<int>();
+        void Fold(float row,float y,float z){
+            int k=vertices.Count;
+            vertices.Add(new Vector3(-halfWidth,y,z));vertices.Add(new Vector3(halfWidth,y,z));
+            uv.Add(new Vector2(left/texture.width,1-row/texture.height));
+            uv.Add(new Vector2(right/texture.width,1-row/texture.height));
+            if(k>0)indices.AddRange(new[]{k-2,k,k+1,k-2,k+1,k-1});
+        }
+        foreach(var row in rows)Fold(row.row,row.y,row.z);
+        folded.SetVertices(vertices);folded.SetUVs(0,uv);folded.SetTriangles(indices,0);folded.RecalculateBounds();
+        guard.GetComponent<MeshFilter>().sharedMesh=folded;
+        faces.Add(guard);
+        return guard;
+    }
+    public Texture2D PostShotgunTexture { get; private set; }
     public Transform PostWeapon(){
-        var a=new Canvas(128,40);
-        a.Box(5,10,76,8,dim);a.Box(4,9,9,12,white);
-        a.Box(10,10,58,2,white);a.Box(19,18,43,7,dim);
-        a.Box(25,15,31,9,C(0x753532));
-        for(int i=0;i<7;i++)a.Box(26+i*4,16,2,7,C(0xff5535));
-        a.Box(58,9,37,15,ink);a.Outline(58,9,37,15,cyan);
-        a.Box(64,12,24,4,C(0xff5436));a.Box(91,12,29,8,dim);
-        for(int j=0;j<12;j++)a.Box(78+j/2,23+j,11,1,dim);
-        a.Box(111,17,11,12,dim);
-        var weapon=Plane("Plazma pompalı",Finish(a),new Vector3(11.62f,.88f,-41),-90,1.75f,.55f,0);
+        var point=new Vector3(12.12f,.028f,-41.65f);
+        FoldBody("A19 / Nöbetçi","YardKit/A19",point,96,1056,.91f,
+            (642,0,-.29f),(503,0,-.028f),(492,.013f,0),(249,.474f,0));
+        var pool=PortFX.Stain("Nöbetçi / Yüzey izi",point-Vector3.up*.017f,Vector3.up,.36f,
+            new Vector2(2.07f,1.31f),Color.white);
+        pool.transform.SetParent(art);
+        PostShotgunTexture=ShotgunnerArt.Weapon;
+        var weapon=Plane("Plazma pompalı",PostShotgunTexture,new Vector3(11.62f,.88f,-41),-90,1.5f,.4375f,0);
         weaponFaces.Add(weapon);
         return weapon;
+    }
+
+    void ProjectionFan(Transform screen,bool alert){
+        var p=screen.position+screen.forward*.068f-Vector3.up*(screen.localScale.y*.5f+.065f);
+        Plane("Optik yayılım",Texture2D.whiteTexture,p,screen.eulerAngles.y,1.84f,.21f,alert?18:17).SetParent(screen,true);
     }
 
     void Furnish()
@@ -685,6 +915,37 @@ public sealed class RouteArt : MonoBehaviour
             int n=verts.Count;
             foreach(var pt in v){verts.Add(center+Vector3.Scale(pt,scale));cols.Add(c);}
             foreach(var index in tri)tris.Add(n+index);
+        }
+        void Projector(Transform screen,bool alert){
+            // Follow the display yaw, but keep the hardware dimensions in metres.
+            var q=screen.rotation;
+            var basePoint=screen.position-Vector3.up*(screen.localScale.y*.5f+.24f);
+            void Part(float x,float y,float z,float w,float h,float d,Color32 color){
+                int n=verts.Count;
+                var pos=basePoint+q*new Vector3(x,y,z);
+                foreach(var pt in v){verts.Add(pos+q*Vector3.Scale(pt,new Vector3(w,h,d)));cols.Add(color);}
+                foreach(int index in tri)tris.Add(n+index);
+            }
+            var beam=alert?C(0xff5a28,100):C(0x48ebda,100);
+            float reach=screen==terminal?.96f:.87f;
+            Part(0,.27f,reach,.62f,.98f,.17f,rim);
+            Part(0,.23f,reach-.10f,.44f,.72f,.10f,dark);
+            Part(0,.02f,reach*.5f,.26f,.16f,reach,steel);
+            Part(0,.1f,reach*.5f,.10f,.04f,reach,dark);
+            Part(0,0,.105f,1.22f,.18f,.37f,dark);
+            Part(0,.085f,.08f,1.05f,.06f,.24f,steel);
+            Part(0,.121f,.068f,.84f,.025f,.08f,beam);
+            Part(0,.012f,-.086f,.57f,.041f,.02f,beam);
+            foreach(int side in new[]{-1,1}){
+                Part(side*.57f,0,.09f,.14f,.23f,.42f,rim);
+                Part(side*.57f,.045f,-.13f,.082f,.042f,.025f,beam);
+                for(int j=0;j<4;j++)Part(side*(.34f+j*.045f),0,-.09f,.019f,.094f,.02f,steel);
+            }
+        }
+        Projector(terminal,false);
+        ProjectionFan(terminal,false);
+        foreach(var screen in directives){
+            Projector(screen,screen.GetComponent<Renderer>().sharedMaterial.GetFloat("_Mode")==10);
         }
         // West return behind the angled map. The extended sector lacks its modular wall.
         Box(-5.31f,2.84f,6,.24f,5.68f,4.05f,dark);
@@ -728,9 +989,16 @@ public sealed class RouteArt : MonoBehaviour
                 Box(x+2.7f,y-.43f,front+side*.061f,.22f,.034f,.032f,C(0x9f5023,100));
             }
         }
+        var units=GameObject.Find("/Donanım");
+        if(units)foreach(Transform t in units.transform){
+            var p=t.position;
+            if(Mathf.Abs(p.x-26)<.01f && (Mathf.Abs(p.z-6.5f)<.01f || Mathf.Abs(p.z-13.5f)<.01f))
+                t.position=new Vector3(27.2f,p.y,p.z);
+        }
         // Archive aisles: cabinets wrap the blockout colliders.
         for(int row=0;row<2;row++)for(int bay=0;bay<3;bay++){
-            float x=20+bay*3,z=6.5f+row*7;
+            // Doğu sırası duvara yaslı durur, orta hat arşiv kapısına açık kalır.
+            float x=bay==2?27.2f:20+bay*3,z=6.5f+row*7;
             int side=row==0?1:-1;
             Box(x,1.23f,z,1.075f,2.46f,3.06f,dark);
             foreach(int sign in new[]{-1,1}){
@@ -827,7 +1095,243 @@ public sealed class RouteArt : MonoBehaviour
         for(int y=0;y<148;y++){a.Box(0,y,rng.Next(4),1,default);if(y>111)a.Box(128-(y-110)/2,y,32,1,default);}
         var poster=Finish(a);
         Plane("Sadakat • 2D",poster,new Vector3(8.33f,1.86f,4.63f),180,2.31f,2.66f,4);
-        Plane("Kule • Sadakat",poster,new Vector3(9.94f,1.88f,-37.18f),180,1.62f,1.88f,4);
-        Plane("Cephe • Sadakat",poster,new Vector3(-8.5f,2.7f,-8.39f),0,3.38f,3.91f,4);
+        Propaganda();
     }
+
+    void Propaganda(){
+        // The supplied portraits include their own frames. Sample only the framed rectangle.
+        void Print(string id,string room,Vector3 p,float yaw,float height,int effect=0){
+            var tex=Resources.Load<Texture2D>("Propaganda/"+id);
+            if(!tex){Debug.LogWarning("Eksik afiş: "+id);return;}
+            var rect=new Rect(0,0,tex.width,tex.height);
+            if(id=="L01")rect=new Rect(147,234,570,684);
+            if(id=="Y03")rect=new Rect(110,139,644,874);
+            float aspect=rect.width/rect.height;
+            var t=Plane(room+" • "+id,tex,p,yaw,height*aspect,height,21);
+            var m=t.GetComponent<Renderer>().sharedMaterial;
+            m.SetVector("_Atlas",new Vector4(rect.x/tex.width,rect.y/tex.height,rect.width/tex.width,rect.height/tex.height));
+            int rows=id switch {
+                "L01" or "Y03" => 252,
+                "P2" => 240,
+                "P3" or "P6" => 216,
+                _ => 288
+            };
+            m.SetVector("_Passage",new Vector4(Mathf.Round(rows*aspect),rows,effect,0));
+            if(effect==2)m.SetTexture("_Feed",Resources.Load<Texture2D>("S24"));
+        }
+        Print("L01","Kule",new Vector3(14.728f,2.15f,-41.28f),90,1.52f);
+        Print("L01","R4",new Vector3(18,2.13f,27.59f),0,1.68f);
+        Print("L01","R14",new Vector3(27,5.68f,103.63f),0,1.34f);
+        // Facing east from the benches, positive Z is on the viewer's left.
+        Print("Y03","R17",new Vector3(-16.49f,4.53f,79.28f),90,4.36f);
+        Print("L01","R17",new Vector3(-16.49f,4.53f,70.72f),90,4.36f);
+        InstallFlags();
+        Print("P2","R9",new Vector3(33.32f,4.45f,56),90,4.52f);
+        Print("P3","R8",new Vector3(0,8.74f,67.54f),0,8.52f,1);
+        Print("P4","R11",new Vector3(22.45f,1.98f,71),-90,2.36f);
+        // Rıhtım merdiveninden inerken tam karşıda.
+        Print("P4","R13",new Vector3(32.02f,2.9f,80.45f),180,3.4f);
+        Print("P5","R19",new Vector3(-31.54f,2.56f,56),-90,2.84f);
+        Print("P7","R19",new Vector3(-19.8f,2.42f,65.58f),0,2.6f);
+        Print("P6","R19",new Vector3(-23,2.5f,46.46f),180,2.52f);
+        Print("Y03","R12",new Vector3(43.628f,1.55f,69.5f),90,1.16f);
+        // Ranzaların üstünde kalır, yazısı kapanmaz.
+        Print("P7","R12",new Vector3(39.85f,1.8f,73.628f),0,1.44f,2);
+    }
+}
+
+// Karantina koridoru: tavandan sarkan kopuk hatlar. Sallanır, arada uçları ark yapar.
+public sealed class LooseCables : MonoBehaviour
+{
+    const int Nodes=11,Sides=5;
+    sealed class Wire {
+        public Vector3 root;
+        public float length,thick,next,burstEnd,nextPop,seed;
+        public Color32 skin;
+        public readonly Vector3[] p=new Vector3[Nodes],old=new Vector3[Nodes];
+        public Light flash;
+        public AudioSource voice;
+    }
+    readonly List<Wire> wires=new List<Wire>();
+    readonly List<Vector3> points=new List<Vector3>(),normals=new List<Vector3>();
+    readonly List<Color32> tint=new List<Color32>();
+    readonly List<int> faces=new List<int>();
+    static readonly Color Arc=new Color(.62f,.86f,1f);      // elektrik her yerde soğuk mavi
+    readonly AudioClip[] zaps=new AudioClip[4];
+    AudioSource hum;
+    PuffCloud sparks;
+    GroundWalk walk;
+    Mesh mesh;
+    float rest;
+
+    public void Setup(GroundWalk owner,Material mat){
+        walk=owner;
+        mesh=new Mesh{name="Kopuk hatlar"};mesh.MarkDynamic();
+        GetComponent<MeshFilter>().sharedMesh=mesh;
+        var r=GetComponent<MeshRenderer>();
+        r.sharedMaterial=mat;r.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+        for(int i=0;i<4;i++)zaps[i]=Resources.Load<AudioClip>("Port/snd/WireZap"+i);
+        sparks=PuffCloud.Create(transform);
+        var buzz=new GameObject("Hat vızıltısı").transform;buzz.SetParent(transform,false);
+        hum=Voice(buzz,2.2f,11);
+        hum.clip=Resources.Load<AudioClip>("Port/snd/WireHum");hum.loop=true;
+        // Saydamlık 100: koridor ışığından bağımsız renk (RouteSteel).
+        Color32 black=new Color32(52,59,74,100),orange=new Color32(176,70,34,100),grey=new Color32(98,110,126,100);
+        Hang(1.05f,10.8f,2.75f,.050f,black);
+        Hang(-3.05f,17.7f,2.95f,.054f,black);Hang(-1.2f,18.25f,3.35f,.044f,orange);
+        Hang(-5.05f,23.6f,2.7f,.047f,grey);
+        Hang(-1.45f,27.7f,3.2f,.054f,black);Hang(-2.75f,28.2f,2.6f,.041f,orange);
+        Hang(.95f,34.6f,2.9f,.050f,black);
+        Rebuild();
+    }
+    static AudioSource Voice(Transform at,float near,float far){
+        var a=at.gameObject.AddComponent<AudioSource>();
+        a.playOnAwake=false;a.spatialBlend=1;a.dopplerLevel=0;
+        a.rolloffMode=AudioRolloffMode.Linear;a.minDistance=near;a.maxDistance=far;
+        return a;
+    }
+    void Hang(float x,float z,float length,float thick,Color32 skin){
+        var w=new Wire{root=new Vector3(x,5.9f,z),length=length,thick=thick,skin=skin,seed=Random.value*50,next=Random.Range(.5f,4f)};
+        for(int i=0;i<Nodes;i++)w.p[i]=w.old[i]=w.root+Vector3.down*(length*i/(Nodes-1))+new Vector3(.05f*Mathf.Sin(i*.7f+w.seed),0,.05f*Mathf.Cos(i*.6f+w.seed));
+        var tip=new GameObject("Kopuk uç").transform;
+        tip.SetParent(transform,false);
+        w.flash=tip.gameObject.AddComponent<Light>();
+        w.flash.color=Arc;w.flash.range=6.5f;w.flash.intensity=0;w.flash.shadows=LightShadows.None;w.flash.enabled=false;
+        w.voice=Voice(tip,3.2f,21);
+        wires.Add(w);
+    }
+    void Update(){
+        if(!walk || !walk.player)return;
+        var hero=walk.transform.position;
+        bool here=hero.z>-7 && hero.z<44 && hero.x>-9 && hero.x<5 && !walk.CombatBlocked;
+        if(!here){
+            if(hum.isPlaying)hum.Pause();
+            foreach(var w in wires)w.flash.enabled=false;
+            return;
+        }
+        float dt=Mathf.Min(Time.deltaTime,.05f);
+        rest+=dt;
+        Wire near=null;float best=99;
+        foreach(var w in wires){
+            float d=(Tip(w)-hero).magnitude;
+            if(d<best){best=d;near=w;}
+            Live(w,d);
+        }
+        // Vızıltı hep en yakındaki uçtan gelir.
+        if(near!=null){
+            hum.transform.position=Vector3.MoveTowards(hum.transform.position,Tip(near),30*dt);
+            hum.volume=.42f*Mathf.InverseLerp(11,2.5f,best)*(.75f+.25f*Mathf.PerlinNoise(Time.time*5,3));
+            if(!hum.isPlaying && hum.clip)hum.Play();
+        }
+        int steps=0;
+        while(rest>=1/60f && steps++<4){rest-=1/60f;foreach(var w in wires)Sway(w,hero);}
+        if(steps>0)Rebuild();
+    }
+    static Vector3 Tip(Wire w){return w.p[Nodes-1];}
+    void Live(Wire w,float distance){
+        float now=Time.time;
+        if(w.burstEnd<=0 || now>w.burstEnd){
+            w.flash.enabled=false;
+            w.next-=Time.deltaTime;
+            if(w.next>0)return;
+            // Yakındaki uç daha sık çakar. Hepsi aynı anda patlamaz.
+            w.next=Random.Range(1.5f,4.6f)*Mathf.Lerp(.75f,1.7f,Mathf.InverseLerp(4,18,distance));
+            w.burstEnd=now+Random.Range(.16f,.52f);w.nextPop=0;
+            var clip=zaps[Random.Range(0,zaps.Length)];
+            if(clip){
+                w.voice.transform.position=Tip(w);
+                w.voice.pitch=Random.Range(.9f,1.12f);
+                w.voice.PlayOneShot(clip,Random.Range(.7f,1f));
+            }
+        }
+        if(now<w.nextPop)return;
+        w.nextPop=now+Random.Range(.03f,.085f);
+        var tip=Tip(w);
+        w.flash.enabled=true;
+        w.flash.transform.position=tip;
+        w.flash.intensity=Random.Range(.8f,3.4f);
+        // Ark ucu savurur.
+        var kick=Random.insideUnitSphere;kick.y*=.3f;
+        for(int i=Nodes-4;i<Nodes;i++)w.old[i]-=kick*(.034f*(i-Nodes+5)/4f);
+        var down=(tip-w.p[Nodes-2]).normalized;
+        sparks.Add(tip,Vector3.zero,.15f,.05f,.06f,Arc,0,0,1);
+        int n=Random.Range(3,8);
+        for(int i=0;i<n;i++){
+            var v=(down+Random.insideUnitSphere*1.3f)*Random.Range(1.2f,3.6f);
+            sparks.Add(tip,v,.013f,.004f,Random.Range(.25f,.75f),Color.Lerp(Color.white,Arc,Random.value),.5f,9,1);
+        }
+    }
+    void Sway(Wire w,Vector3 hero){
+        const float step=1/60f;
+        float t=Time.time;
+        var wind=new Vector3(Mathf.Sin(t*.8f+w.seed)+.5f*Mathf.Sin(t*1.9f+w.seed*2),0,Mathf.Cos(t*.63f+w.seed*1.3f))*.55f;
+        // Altından hızla geçen oyuncu havayı sürükler.
+        var run=walk.player.velocity;run.y=0;
+        var side=Tip(w)-hero;side.y=0;
+        wind+=run*(.42f*Mathf.Clamp01(1-side.magnitude/2.4f));
+        for(int i=1;i<Nodes;i++){
+            var move=(w.p[i]-w.old[i])*.988f;
+            w.old[i]=w.p[i];
+            // Kablo dümdüz asılmaz, eski kıvrımını biraz korur.
+            var bend=new Vector3(Mathf.Sin(i*1.05f+w.seed),0,Mathf.Cos(i*.85f+w.seed*2))*3.4f;
+            w.p[i]+=move+(Vector3.down*9.8f+bend+wind*(i/(float)(Nodes-1)))*(step*step);
+        }
+        float gap=w.length/(Nodes-1);
+        for(int k=0;k<7;k++){
+            w.p[0]=w.root;
+            for(int i=1;i<Nodes;i++){
+                var d=w.p[i]-w.p[i-1];
+                float len=Mathf.Max(.0001f,d.magnitude);
+                var fix=d*((len-gap)/len);
+                if(i==1)w.p[i]-=fix;
+                else{w.p[i-1]+=fix*.5f;w.p[i]-=fix*.5f;}
+            }
+        }
+    }
+    void Tube(Vector3[] line,int from,int count,float a,float b,Color32 c,Color32 band,int every){
+        int first=points.Count;
+        for(int i=0;i<count;i++){
+            var dir=(line[Mathf.Min(from+i+1,from+count-1)]-line[Mathf.Max(from+i-1,from)]).normalized;
+            var x=Vector3.Cross(dir,Mathf.Abs(dir.x)>.8f?Vector3.forward:Vector3.right).normalized;
+            var y=Vector3.Cross(dir,x);
+            float r=Mathf.Lerp(a,b,i/(float)(count-1));
+            for(int j=0;j<Sides;j++){
+                float q=j*2*Mathf.PI/Sides;
+                var n=x*Mathf.Cos(q)+y*Mathf.Sin(q);
+                points.Add(line[from+i]+n*r);normals.Add(n);tint.Add(every>0 && i%every==every-1?band:c);
+            }
+        }
+        for(int i=0;i<count-1;i++)for(int j=0;j<Sides;j++){
+            int p=first+i*Sides+j,q=first+i*Sides+(j+1)%Sides;
+            faces.Add(p);faces.Add(p+Sides);faces.Add(q);faces.Add(q);faces.Add(p+Sides);faces.Add(q+Sides);
+        }
+    }
+    readonly Vector3[] strand=new Vector3[3];
+    void Rebuild(){
+        points.Clear();normals.Clear();tint.Clear();faces.Clear();
+        Color32 copper=new Color32(226,142,78,100),band=new Color32(118,128,142,100),hot=new Color32(196,232,255,100);
+        foreach(var w in wires){
+            int start=points.Count;
+            Tube(w.p,0,Nodes,w.thick,w.thick,w.skin,band,5);
+            float glow=w.flash.enabled?Mathf.Clamp01(w.flash.intensity/3):0;
+            // Ark sırasında kablonun son bölümü aydınlanır.
+            for(int i=Nodes-3;i<Nodes;i++)for(int j=0;j<Sides;j++)
+                tint[start+i*Sides+j]=Color32.Lerp(w.skin,hot,glow*(i-Nodes+4)/3f*.8f);
+            // Soyulmuş uçta ayrılan bakır teller
+            var tip=Tip(w);
+            var dir=(tip-w.p[Nodes-2]).normalized;
+            for(int k=0;k<4;k++){
+                float q=k*1.57f+w.seed;
+                var o=new Vector3(Mathf.Cos(q),0,Mathf.Sin(q));
+                strand[0]=tip+o*(w.thick*.4f);strand[1]=tip+dir*.07f+o*.035f;strand[2]=tip+dir*(.11f+.03f*k)+o*(.06f+.012f*k);
+                var c=Color32.Lerp(copper,hot,glow);
+                Tube(strand,0,3,.013f,.005f,c,c,0);
+            }
+        }
+        mesh.Clear();
+        mesh.SetVertices(points);mesh.SetNormals(normals);mesh.SetColors(tint);mesh.SetTriangles(faces,0);
+        mesh.RecalculateBounds();
+    }
+    void OnDisable(){if(hum)hum.Pause();foreach(var w in wires)if(w.flash)w.flash.enabled=false;}
+    void OnDestroy(){if(mesh)Destroy(mesh);}
 }

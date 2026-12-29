@@ -14,6 +14,74 @@ SubShader {
  V vert(appdata_base v){V o;o.p=UnityObjectToClipPos(v.vertex);o.uv=TRANSFORM_TEX(v.texcoord,_MainTex);o.world=mul(unity_ObjectToWorld,v.vertex).xyz;return o;}
  float4 _Atlas, _Passage;
  float4 frag(V i,float front:VFACE):SV_Target{
+ if(_Mode==21){
+    float2 uv=i.uv;
+    if(front<0)uv.x=1-uv.x;
+    float2 px=floor(uv*_Passage.xy);
+    uv=(px+.5)/_Passage.xy;
+    float3 ink=tex2D(_MainTex,_Atlas.xy+uv*_Atlas.zw).rgb;
+    if(_Passage.z==1){
+       // Torn lower right edge and a narrow split running in from the left.
+       float tooth=frac(sin(dot(px,float2(12.31,37.17)))*713.41);
+       float cut=uv.y+.78*(1-uv.x)-.107;
+       if(uv.x<.28)cut=min(cut,abs(uv.y-.38-.33*uv.x)-(.045-.16*uv.x));
+       cut=min(cut,uv.y-.008*(1+sin(px.x*.31)));
+       cut+=tooth*.012;
+       clip(cut-.003);
+       if(cut<.011)ink=float3(.76,.61,.39);
+    }
+    if(_Passage.z==2){
+       // A slanted chalk inscription separate from the official printed slogan.
+       float2 q=float2((uv.x-.09)*8.5,(uv.y-.145-.18*uv.x)*11.33);
+       float k=floor(q.x);
+       float2 tile=float2(fmod(k,2),k==2 || k==5?0:1);
+       float2 local=float2(frac(q.x),saturate(q.y));
+       float chalk=tex2D(_Feed,(tile+local)*.5).g;
+       if(k>=0 && k<7 && q.y>0 && q.y<1)
+           ink=lerp(ink,float3(.97,.77,.43),saturate(chalk));
+    }
+    return float4(ink*float3(.69,.68,.71),1);
+ }
+ if(_Mode==20){
+    float chalk=tex2D(_MainTex,i.uv).g;
+    clip(chalk-.065);
+    return float4(.86,.76,.58,saturate(chalk)*.79);
+ }
+ if(_Mode==19){
+    float2 uv=floor(i.uv*float2(128,26))/float2(128,26);
+    float drift=_Time.y*2.4;
+    float crest=.57+.12*sin(uv.x*14+drift)+.09*sin(uv.x*35-drift);
+    float fade=1-smoothstep(.22,.5,abs(uv.x-.5));
+    float mist=fade*(1-smoothstep(.06,crest,uv.y))*saturate(_Linked);
+    return float4(.57,.75,.9,mist*(.44+.09*sin(uv.x*48+uv.y*15+drift)));
+ }
+ if(_Mode==17 || _Mode==18){
+    float y=saturate(i.uv.y);
+    float x=abs(i.uv.x-.5)/lerp(.22,.49,y);
+    float rays=.7+.3*step(.74,frac(x*19+_Time.y*.32));
+    float3 hue=_Mode==18?float3(1,.23,.05):float3(.05,.94,.83);
+    return float4(hue,(1-smoothstep(.88,1,x))*(1-y)*rays*.6);
+ }
+ // A17-A19 are imported as raw RGB. Remove the key before lighting conversion.
+ if(_Mode>=14 && _Mode<=16){
+    float3 rgb=tex2D(_MainTex,i.uv).rgb;
+    bool greenKey=_Mode==15;
+    float excess=greenKey?rgb.g-max(rgb.r,rgb.b):min(rgb.r,rgb.b)-rgb.g;
+    float alpha=1.-smoothstep(.075,.98,excess);
+    clip(alpha-(greenKey?.035:.12));
+    if(greenKey)rgb.g=min(rgb.g,max(rgb.r,rgb.b));
+    // Take the whole magenta share out of blended edge pixels. Colours under .02 are paint.
+    else rgb.rb=max(float2(0.,0.),rgb.rb-max(0.,excess)*smoothstep(.02,.06,excess));
+    if(_Mode==14){
+        rgb=lerp(rgb,float3(.049,.054,.073),.39);
+        alpha*=.92;
+    }
+    if(_Mode==16 && _Linked>.5)rgb=lerp(rgb,float3(.47,.66,.82),.15)*float3(.76,.91,1);
+    #if !defined(UNITY_COLORSPACE_GAMMA)
+    rgb=GammaToLinearSpace(rgb);
+    #endif
+    return float4(rgb,alpha);
+ }
  if(_Mode==13){
     float2 uv=i.uv;
     float t=floor(_Time.y*10)*.1;
@@ -87,6 +155,10 @@ SubShader {
  }else if(_Mode==2)c.a*=1-smoothstep(4.4,5.7,d);
  else if(_Mode==3){clip(c.a-.48);c.rgb*=float3(.54,.58,.72);}
  else if(_Mode==4)c.rgb*=float3(.61,.60,.63);
+ else if(_Mode==-1){
+    float energy=saturate((c.r-c.b)*2.5)*step(.55,c.r);
+    c.rgb*=.85+energy*(.44+.16*sin(_Time.y*4.));
+ }
  else c.rgb*=.81;
  return c;
  }
