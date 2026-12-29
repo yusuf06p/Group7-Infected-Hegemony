@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
-    path: Assets/Scenes/Koridor.unity
-    guid: 208fa2b8784441648ae396b326f8b153
+    path: Assets/Scenes/ZeminKat.unity
+    guid: 74b0cae30a179c343872d83af22f5830
+  - enabled: 1
+    path: Assets/Scenes/KoridorTam.unity
+    guid: 3415a6bd6e8fbdc42af658ad230d8957
   m_configObjects: {}
