@@ -6,6 +6,7 @@ using Hegemony.Port;
 public class GroundWalk : MonoBehaviour {
     public Camera eye,plan;
     public SecurityLobby lobby;
+    public Dormitory dorm;
     public Renderer[] roofs;
     public BoxCollider[] doors;
     public Transform bridge,seal;
@@ -44,6 +45,7 @@ public class GroundWalk : MonoBehaviour {
     }
     void Interact(){
         var obj=Near();
+        if(dorm && dorm.Use())return;
         if(lobby && lobby.Use(obj))return;
         if(obj==bridge)bridge.position=new Vector3(bridge.position.x,-.11f,bridge.position.z);
         else if(obj)obj.gameObject.SetActive(false);
@@ -59,12 +61,22 @@ public class GroundWalk : MonoBehaviour {
         eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
         locked=true;seal.position=closed;
     }
+    void DormStart(){
+        LobbyStart();
+        Warp(new Vector3(7,1,15.31f));transform.rotation=Quaternion.Euler(0,157,0);
+        pitch=4;eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
+    }
     void Update(){
         if(testing)return;
+        if(dorm && dorm.reading!=0){
+            if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape))dorm.Use();
+            return;
+        }
         if(lobby && lobby.reading){
             if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape))lobby.Use(null);
             return;
         }
+        if(dorm && Input.GetKeyDown(KeyCode.F9)){DormStart();return;}
         if(lobby && Input.GetKeyDown(KeyCode.F8)){LobbyStart();return;}
         if(Input.GetKeyDown(KeyCode.F3))debugR2=!debugR2;
         if(Input.GetKeyDown(KeyCode.Escape))Focus(false);
@@ -81,7 +93,8 @@ public class GroundWalk : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.E))Interact();
     }
     void OnGUI(){
-        GUI.Box(new Rect(12,10,368,29),overhead?"KUZEY ↑     TAB   Geri     R   Baştan":"TAB  Plan     E  Etkileşim     F8  Lobi     R  Baştan");
+        if(dorm && dorm.reading!=0)return;
+        GUI.Box(new Rect(12,10,431,29),overhead?"KUZEY ↑     TAB   Geri     R   Baştan":"TAB  Plan     E  Etkileşim     F8  Lobi    F9  Koğuş    R  Baştan");
         if(lobby && lobby.reading)return;
         if(!overhead){
             var near=Near();
@@ -92,6 +105,7 @@ public class GroundWalk : MonoBehaviour {
         var style=new GUIStyle(GUI.skin.box){alignment=TextAnchor.MiddleCenter,fontSize=overhead?Mathf.Clamp(Screen.height/70,10,17):14};
         var camera=overhead?plan:eye;
         foreach(var t in overhead?rooms:markers){
+            if(!ShowMarkers && dorm && dorm.IsMark(t))continue;
             if(!ShowMarkers && lobby && t==lobby.spawn.transform)continue;
             if(!ShowMarkers && Mathf.Abs(t.position.x)<1.8f && t.position.z>8 && t.position.z<40)continue;
             var point=camera.WorldToScreenPoint(t.position+(overhead?Vector3.zero:Vector3.up*.76f));
@@ -144,6 +158,18 @@ public class GroundWalk : MonoBehaviour {
         Warp(new Vector3(15.55f,1,20));Interact();bool opened=!lobby.office.gameObject.activeSelf;
         ok &= read && blocked && opened;
         Debug.Log("R3 TEST N8="+read+" kilit="+blocked+" kisayol="+opened);
+        DormStart();yield return null;
+        ReviewShot.Save(eye,"R5-Giris");
+        LobbyShot(new Vector3(7.76f,1,12.47f),new Vector3(6.42f,.98f,13.24f),"R5-Mektup");
+        Interact();bool letter=dorm.reading==2;Interact();
+        LobbyShot(new Vector3(7.43f,1,10.03f),new Vector3(15,1.61f,10),"R5-Arsiv");
+        yield return null;yield return null;
+        LobbyShot(new Vector3(9.3f,1,8.51f),new Vector3(12.1f,1.7f,14),"R5-Ranza");
+        LobbyShot(new Vector3(8.16f,1,8.85f),new Vector3(8.57f,1.62f,4.69f),"R5-Poster");
+        LobbyShot(new Vector3(13.77f,1,6.49f),new Vector3(14.18f,1.82f,4.58f),"R5-Nora");
+        Interact();bool health=dorm.reading==7;Interact();
+        ok &= letter && health && dorm.triggered;
+        Debug.Log("R5 TEST N2="+letter+" N7="+health+" T4="+dorm.triggered);
         Warp(new Vector3(23,1,68));Interact();
         ok &= bridge.position.y<0 && rooms.Length==20 && markers.Length==15;
         foreach(var d in doors)d.gameObject.SetActive(false);
@@ -167,6 +193,7 @@ public class GroundWalk : MonoBehaviour {
         else Application.Quit(1);
     }
 }
+
 
 
 
