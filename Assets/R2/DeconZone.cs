@@ -44,15 +44,16 @@ public class DeconZone:MonoBehaviour {
         for(int i=0;i<2;i++){
             var a=arches[i];
             float d=Mathf.Abs(p.z-a.transform.position.z);
-            if(Mathf.Abs(p.x)>1.85f || d>3.6f)inside[i]=false;
-            if(view&&!inside[i]&&d<2.65f&&Mathf.Abs(p.x)<1.78f){
+            if(Mathf.Abs(p.x-a.transform.position.x)>3.8f || d>3.6f)inside[i]=false;
+            if(view&&!inside[i]&&d<2.65f&&Mathf.Abs(p.x-a.transform.position.x)<3.8f){
                 inside[i]=true;start[i]=Time.time;a.SetActive(true);jets[i].Play();
             }
             float age=Time.time-start[i];
             mist[i].SetFloat("_Age",age);
             a.SetActive(view&&age<2.4f);
         }
-        if(alarm<0&&p.z>12&&p.z<40&&Mathf.Abs(p.x)<1.8f)alarm=Time.time;
+        if(!walk.Blackout)alarm=-1;
+        else if(alarm<0)alarm=Time.time;
         Shader.SetGlobalFloat("_QAlarm",alarm<0?0:Time.time-alarm);
     }
     void OnDisable(){Shader.SetGlobalFloat("_QAlarm",0);}

@@ -1,0 +1,34 @@
+# Infected Hegemony — Türkçe metin tablosu (en.txt ile aynı anahtarlar)
+# Etkinleştirmek için: Loc.Language = "tr";
+
+HUD_OZ = ÖZ
+HUD_ARMOR = ZIRH
+HUD_CHARGE = DOLUM
+HUD_OBJECTIVE = HEDEF
+HUD_NEW_OBJECTIVE = YENİ HEDEF
+HUD_WEAPON_ACQUIRED = SİLAH ALINDI
+HUD_LOG_ADDED = KAYIT EKLENDİ
+HUD_LEADER_HEADER = LİDER  //  İLETİM
+HUD_LIVE = CANLI
+
+WPN_PISTOL = TABANCA
+WPN_SHOTGUN = PLAZMA POMPALI
+WPN_RIFLE = TÜFEK
+WPN_LAUNCHER = BOMBA ATAR
+
+OBJ_CLEAR_CORRIDOR = Koridoru temizle.
+OBJ_REACH_BEACON = İşaretçiye ulaş.
+OBJ_REPORT_STATUS = Bölgeyi araştır. Durum bildir.
+
+DEBUG_KEYS = F2  YAVAŞ ÇEKİM     F4  ÇATIŞMA     F5  POMPA SESİ
+SLOWMO_ON = YAVAŞ ÇEKİM
+SLOWMO_OFF = NORMAL HIZ
+MSG_FIND_HIDDEN = Gizli yerlerdeki düşmanları ara ve öldür!\nKoridordan çıkmak için tüm düşmanları temizle.
+
+DEMO_LEADER = Yetki kodu onaylandı. Kimseye söyleme. İşaretçiye ulaş. İçeri gir.
+
+HUD_RMB = SAĞ
+HUD_LOCK_FAULT = Kilit arızası. Başka bir yol bul.
+HUD_ELECTRIC = ELEKTRİK
+HUD_RELEASE = BIRAK
+HUD_NEED_TWO = 2 FİŞEK

@@ -7,6 +7,7 @@ CGPROGRAM
 #pragma fragment frag
 #pragma target 3.5
 #include "UnityCG.cginc"
+sampler2D _RouteTile;
 
 struct In{float4 pos:POSITION; float3 norm:NORMAL; float4 col:COLOR;float2 uv:TEXCOORD0;float3 dim:TEXCOORD1;};
 struct Out{float4 pos:SV_POSITION;float3 p:TEXCOORD0;float3 n:TEXCOORD1;float2 uv:TEXCOORD2;float2 dim:TEXCOORD3;float4 c:COLOR;};
@@ -44,22 +45,23 @@ float4 frag(Out i):SV_Target{
  }
  if(id==200 && frac((q.x+q.y)/14)<.5)g*=.17;
  if(id==180){
-  float2 cell=frac(p.xz*1.5);
+ g*=.67+.48*tex2Dlod(_RouteTile,float4(frac(p.xz*.5),0,0)).r;
+  float2 cell=frac(p.xz*2.);
   float2 k=min(cell,1-cell);
   if(min(k.x,k.y)<.024)g*=.29;
   if(length(k-.079)<.036)g*=.35;
-  g*=.82+.33*rand2(floor(p.xz*1.5));
+  g*=.82+.33*rand2(floor(p.xz*2.));
  }
  if(id<=110){
   float f=id==95?.43+.57*step(.53,frac(_Time.y*1.75)):id==90?1-_Vent*.92:1;
-  return float4(c*f*(.92+.13*grain),1);
+  return float4(c*f*(id==90?.38:.83)*(.92+.13*grain),1);
  }
- float3 l=float3(.103,.139,.175);
+ float3 l=float3(.016,.032,.075);
  for(int j=0;j<3;j++){
   float x=7.9+4.8*j;
-  l+=float3(.48,.76,.83)*lamp(float3(x,2.97,10)-p,n)*2.25*(1-_Vent*.9);
-  l+=float3(1,.56,.24)*lamp(float3(x,2.73,14.6)-p,n)*2.35;
-  l+=float3(1,.49,.2)*lamp(float3(x,2.8,5.5)-p,n)*2.12;
+  l+=float3(.48,.76,.83)*lamp(float3(x,2.97,10)-p,n)*.59*(1-_Vent*.9);
+  l+=float3(1,.56,.24)*lamp(float3(x,2.73,14.6)-p,n)*.56;
+  l+=float3(1,.49,.2)*lamp(float3(x,2.8,5.5)-p,n)*.46;
  }
  l+=float3(.13,.93,.89)*lamp(float3(14.4,1.99,4.99)-p,n)*2.1;
  l+=float3(1,.3,.08)*lamp(float3(8.35,2.1,4.98)-p,n)*1.9;
@@ -70,7 +72,7 @@ float4 frag(Out i):SV_Target{
   float2 d=abs(p.xz-b);
   if(id==180)ao*=.29+.71*smoothstep(0,.61,length(max(0,d-float2(.65,1.48))));
   if(d.x<.84&&d.y<1.6){
-   l+=float3(1,.49,.16)*1.8*lamp(float3(b.x+.41,1.47,b.y+.9)-p,n);
+   l+=float3(1,.49,.16)*1.35*lamp(float3(b.x+.41,1.47,b.y+.9)-p,n);
    if(p.y<1.62)ao*=.67;
   }
  }

@@ -1,4 +1,4 @@
-// player.gd karşılığı: hareket, bakış, silahlar (boş el, tabanca, plazma pompalı, tüfek),
+﻿// player.gd karşılığı: hareket, bakış, silahlar (boş el, tabanca, plazma pompalı, tüfek),
 // silah sallanması, hasar/zırh, HUD, durdurma menüsü, ölüm ekranı, hasar flaşı.
 // Silahlar Godot'taki gibi 1920x1080 tuval koordinatlarında çizilir (ekran yüksekliğine ölçeklenir).
 using System.Collections;
@@ -10,7 +10,9 @@ namespace Hegemony.Port
 {
     public interface IPortDamageable
     {
-        void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot);
+        void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot, int shells = 0);
+        bool IsCorpse { get; }
+        void Shock(float seconds);
         bool IsHeadshotPoint(Vector3 hitPoint);
         SpriteHitbox Hitbox { get; }
         Collider BodyCollider { get; }
@@ -34,12 +36,11 @@ namespace Hegemony.Port
         public bool isFiring;
 
         // --- HAREKET AYARLARI ---
-        const float SPEED = 12f, SPRINT_SPEED = 24f, ACCEL = 80f, FRICTION = 250f, JUMP_VELOCITY = 6.5f;
+        const float SPEED = 10.4f, SPRINT_SPEED = 19f, ACCEL = 80f, FRICTION = 250f, JUMP_VELOCITY = 6.5f;
         const float BOB_FREQ = 2.4f, BOB_AMP = 12f, GRAVITY = 20f;
         public float mouseSensitivity = 0.003f;   // radyan / piksel
         const float PISTOL_RANGE = 30f;
-        const float SHOTGUN_CLOSE_RANGE = 7f, SHOTGUN_MAX_RANGE = 25f;
-        const int SHOTGUN_CLOSE_DAMAGE = 150, SHOTGUN_LONG_DAMAGE = 10;
+        const float SHOTGUN_CLOSE_RANGE = 7f, SHOTGUN_MAX_RANGE = 35f;
         const float RIFLE_RANGE = 30f, RIFLE_FIRE_RATE = 0.12f;
         const int RIFLE_DAMAGE = 20;
         float rifleCooldown;
@@ -48,7 +49,8 @@ namespace Hegemony.Port
         const float IDLE_BREATH_AMP = 5f, IDLE_BREATH_FREQ = 0.45f, IDLE_DRIFT_AMP = 3f;
         const float WALK_SWAY_X = 9f, LOOK_SWAY_MAX = 28f, LAND_DIP = 26f;
         Vector2 lookInput, sway;
-        float idleT, land, bobTimer, lastFallSpeed;
+        SuitSteps steps;
+        float idleT, land, lastFallSpeed;
         bool wasOnFloor = true;
 
         public CharacterController body;
@@ -70,16 +72,199 @@ namespace Hegemony.Port
 
         // arayüz
         bool paused, dead;
+        public bool IsPaused { get { return paused; } }
+        public bool IsDead { get { return dead; } }
+
+        // --- silah yuvaları ve cephane (HUD) ---
+        // Yuva 1 tabanca, 2 plazma pompalı, 3 tüfek, 4 bomba atar (henüz yok). Dizin = (int)State.
+        public bool[] owned = { true, true, true, true, false };
+        public int[] ammo = { 0, 48, 24, 150, 0 };
+        public int[] maxAmmo = { 0, 96, 48, 300, 12 };
+        public int selectSerial;              // her silah seçiminde artar (HUD silah çubuğunu açar)
+        public bool Owns(int slot) { return slot > 0 && slot < owned.Length && owned[slot]; }
+        public int Ammo(int slot) { return slot > 0 && slot < ammo.Length ? ammo[slot] : 0; }
+        public int MaxAmmo(int slot) { return slot > 0 && slot < maxAmmo.Length ? maxAmmo[slot] : 0; }
+        public void AddAmmo(State s, int amount) { if (s == State.PISTOL) return; int i = (int)s; ammo[i] = Mathf.Min(ammo[i] + amount, maxAmmo[i]); }
+        public void GiveWeapon(State s, int withAmmo = -1)
+        {
+            int i = (int)s;
+            owned[i] = true;
+            if (withAmmo != 0) AddAmmo(s, withAmmo < 0 ? maxAmmo[i] / 2 : withAmmo);
+            ChangeState(s);
+            HelmetHud.WeaponAcquired(i);
+        }
+        bool TakeAmmo(State s)
+        {
+            int i = (int)s;
+            if (s == State.PISTOL) return true;
+            if (ammo[i] <= 0) return false;
+            ammo[i]--;
+            return true;
+        }
+        AudioSource doubleBlast, rise, heatHold, arc, arcRise;
+        AudioClip tripleBlast;
+        const float TripleTime = .5f;
+        const float ArcTime = .4f;
+        float Windup => currentState == State.PISTOL ? ArcTime : TripleTime;
+        public int ReadyShells
+        {
+            get
+            {
+                if (!Charging || currentState != State.SHOTGUN || Ammo(2) < 2) return 0;
+                return Ammo(2) >= 3 && HeldSeconds >= Windup ? 3 : 2;
+            }
+        }
+        double startedAt;
+        float lastArc = -10;
+        float HeldSeconds => (float)(Time.timeAsDouble - startedAt) + .00001f;
+        public bool Charging { get; private set; }
+        public int FiredShells { get; private set; }
+        public float WindupFraction => Charging ? Mathf.Clamp01(HeldSeconds / Windup) : 0;
+        public bool ElectricInput => currentState == State.PISTOL && Time.time - lastArc < .2f;
+        Vector3 arcTarget;
+
+        AudioSource LoadEffect(string key)
+        {
+            var source = gameObject.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.clip = Resources.Load<AudioClip>("Port/snd/" + key);
+            return source;
+        }
+
+        public float BarrelHeat => ReadyShells == 0 ? 0f : Ammo(2)<3 ? .38f
+            : Mathf.SmoothStep(.38f,1f,WindupFraction);
+
+        void TickHeatSound()
+        {
+            float blend=Mathf.SmoothStep(0,1,(HeldSeconds-.31f)/.17f);
+            rise.volume=Mathf.Sqrt(1-blend);
+            heatHold.volume=.82f*Mathf.Sqrt(blend);
+        }
+
+        public void CancelWindup()
+        {
+            Charging = false;
+            if (rise) rise.Stop();
+            if (heatHold) heatHold.Stop();
+            if (arcRise) arcRise.Stop();
+            if (currentState == State.PISTOL) fx?.ClearPistol();
+        }
+        void OnDisable() { CancelWindup(); fx?.ClearPistol(); }
+        void OnApplicationFocus(bool focus) { if (!focus) CancelWindup(); }
+
+        void AlternateFire(GroundWalk walk = null)
+        {
+            bool pistolMode = currentState == State.PISTOL;
+            bool ready = !isFiring && (pistolMode || (currentState == State.SHOTGUN && Ammo(2) >= 2));
+            if (Input.GetMouseButtonDown(1) && ready)
+            {
+                Charging = true;
+                startedAt = Time.timeAsDouble;
+                if (pistolMode) arcRise.Play();
+                else if (Ammo(2) >= 3)
+                {
+                    rise.volume=1;
+                    heatHold.volume=0;
+                    rise.Play();
+                    heatHold.Play();
+                }
+                else
+                {
+                    heatHold.volume=.36f;
+                    heatHold.Play();
+                }
+            }
+            if (Charging && !pistolMode && Ammo(2)>=3) TickHeatSound();
+            if (!Charging || (Input.GetMouseButton(1) && !Input.GetMouseButtonUp(1))) return;
+            int shells = ReadyShells;
+            bool release = Input.GetMouseButtonUp(1) && ready && (pistolMode ? WindupFraction >= 1f : shells >= 2);
+            CancelWindup();
+            if (!release) return;
+            if (pistolMode)
+            {
+                lastArc = Time.time;
+                arcTarget = cam.transform.position + cam.transform.forward * 15f;
+                bool aimed = Aim(out var target, out var hit);
+                if (aimed && target != null && Vector3.Distance(cam.transform.position, hit) <= 15f)
+                {
+                    arcTarget = hit;
+                    target.Shock(1.25f);
+                }
+                else if (walk) walk.PowerSocket(ref arcTarget);
+                fx.PistolFlash(true);
+                arc.Play();
+                return;
+            }
+            ammo[(int)State.SHOTGUN] -= shells;
+            ShootShotgun(shells);
+        }
+
+        // Muzzle and winding centers in the six original 12 fps atlas frames.
+        static readonly Vector2[] muzzle = { new Vector2(37,112), new Vector2(39,109), new Vector2(39,71),
+            new Vector2(52,100), new Vector2(84,103), new Vector2(37,112) };
+        static readonly Vector2[] coil = { new Vector2(62,126), new Vector2(55,125), new Vector2(60,101),
+            new Vector2(68,118), new Vector2(100,118), new Vector2(62,126) };
+        public Vector2 PistolPoint(bool winding)
+        {
+            int frame = pistol.animation == "pistol_shoot" ? 1 + pistol.frame : 0;
+            var p = winding ? coil[frame] : muzzle[frame];
+            var f = pistol.Current;
+            return new Vector2(gunX + sPistol.px + (p.x - f.w * .5f + sPistol.ox) * sPistol.sx,
+                               gunY + sPistol.py + (p.y - f.h * .5f + sPistol.oy) * sPistol.sy);
+        }
+
+        public void DrawPistol()
+        {
+            DrawWeapon(pistol, sPistol, tPistol);
+            fx.DrawPistolLight();
+            if (!ElectricInput) return;
+            var end = cam.WorldToScreenPoint(arcTarget);
+            if (end.z <= 0) return;
+            Vector2 target = new Vector2(end.x, Screen.height - end.y);
+            var tip = PistolPoint(false);
+            Vector2 start = ToScreen(tip.x, tip.y, 0, 0).position;
+            Vector2 prev = start;
+            float fade = 1 - (Time.time - lastArc) / .2f;
+            for (int i = 1; i <= 12; ++i)
+            {
+                Vector2 next = Vector2.Lerp(start, target, i / 12f);
+                if (i < 12) next.x += Mathf.Sin(i * 73.1f + Mathf.Floor(Time.time * 24)) * 11 * CanvasScale;
+                var matrix=StartRotation(Vector2.SignedAngle(Vector2.right,next-prev),prev);
+                float length = (next - prev).magnitude + 1;
+                ArcStrip(new Rect(prev.x,prev.y-5*CanvasScale,length,10*CanvasScale),new Color(.05f,.5f,1,.45f*fade));
+                ArcStrip(new Rect(prev.x,prev.y-1.5f*CanvasScale,length,3*CanvasScale),new Color(.78f,.98f,1,fade));
+                EndRotation(matrix);
+                prev = next;
+            }
+        }
+
+        // Plazma dolumu: pompalının o anki pozuna göre (charge eğrisi, port.json)
+        public float PlasmaCharge
+        {
+            get
+            {
+                var c = PortData.Root.plasma.charge;
+                int pose = 0;
+                if (shotgun.animation == "shotgun_shoot") pose = 1 + shotgun.frame;
+                else if (shotgun.animation == "shotgun_pump") pose = 7 + shotgun.frame;
+                else return 1f;
+                return c[Mathf.Clamp(pose, 0, c.Length - 1)];
+            }
+        }
         float damageFlash;
         float slowScale = 1f;
 
         public float GunBaseX { get { return gunX; } }
-        public float GunBaseY { get { return gunY; } }
+        // Same six poses as the normal shot. Keep projected effects on the barrel.
+        static readonly float[] TripleKick = { 12, 54, 84, 63, 30, 0 };
+        public float GunBaseY => gunY - (FiredShells == 3 && shotgun.animation == "shotgun_shoot"
+            ? TripleKick[Mathf.Clamp(shotgun.frame, 0, TripleKick.Length - 1)] : 0f);
         public bool IsOnFloor { get { return body.isGrounded; } }
 
         void Awake()
         {
             Instance = this;
+            if (GetComponent<HelmetHud>() == null) gameObject.AddComponent<HelmetHud>();   // kask HUD'u (her sahnede)
             pd = PortData.Root.player;
             body = GetComponent<CharacterController>();
             if (body == null) body = gameObject.AddComponent<CharacterController>();
@@ -105,9 +290,21 @@ namespace Hegemony.Port
             baseX = gunX = pd.gunBaseX;
             baseY = gunY = pd.gunBaseY;
 
+            steps = new SuitSteps(this);
+            PortFX.BindSurfaces();
             var g = gameObject;
             pistolSound = PortSound.Create(g, "player_PistolSound");
+            doubleBlast = LoadEffect("HeavyDouble");
+            tripleBlast = Resources.Load<AudioClip>("Port/snd/HeavyTriple");
+            rise = LoadEffect("HotSteelFast");
+            heatHold = LoadEffect("HotSteelHold");
+            heatHold.loop = true;
+            arcRise = LoadEffect("ArcChargeCombat");
+            arc = LoadEffect("SocketArc");
             shotgunSound = PortSound.Create(g, "player_ShotgunSound");
+            var heavy = Resources.Load<AudioClip>("Port/snd/HeavySingle");
+            if (heavy) shotgunSound.clip = heavy;
+            shotgunSound.volumeDb = 3.5f;
             pumpSound = PortSound.Create(g, "player_PumpSound");
             shellEjection = PortSound.Create(g, "player_ShellEjectionSound");
             rifleSound = PortSound.Create(g, "player_RifleSound");
@@ -118,6 +315,8 @@ namespace Hegemony.Port
             spark = PortSound.Create(g, "player_Spark");
 
             fx = new PlasmaFX(this);
+            var heatShader = Resources.Load<Shader>("Port/BarrelHeat");
+            if (heatShader && heatShader.isSupported) heatMat = new Material(heatShader);
             shotgun.AnimationChanged += fx.StartCycle;
             shotgun.AnimationChanged += StopChargeOnShot;
             shotgun.FrameChanged += SyncCharge;
@@ -131,37 +330,66 @@ namespace Hegemony.Port
             ChangeState(PortGame.Instance != null ? State.SHOTGUN : State.EMPTY_HANDS);
         }
 
-        void OnDestroy() { if (Instance == this) Instance = null; Time.timeScale = 1f; }
+        Material heatMat;
+        void OnDestroy() { fx?.Dispose(); if (heatMat) Destroy(heatMat); if (Instance == this) Instance = null; Time.timeScale = 1f; }
 
         // ---------------------------------------------------------------- girdi
-        void Update()
+        AudioSource equipment;
+        readonly AudioClip[] equipClips=new AudioClip[4];
+        public void PlayEquip(){
+            int slot=(int)currentState;
+            if(slot<1 || slot>3)return;
+            if(!equipment){
+                equipment=gameObject.AddComponent<AudioSource>();
+                equipment.playOnAwake=false;equipment.spatialBlend=0;
+            }
+            if(!equipClips[slot])
+                equipClips[slot]=Resources.Load<AudioClip>("Port/snd/Equip"+(slot==1?"Pistol":slot==2?"Shotgun":"Rifle"));
+            if(!equipClips[slot])return;
+            equipment.clip=equipClips[slot];
+            equipment.volume=slot==2?.68f:.59f;
+            equipment.pitch=Random.Range(.97f,1.03f);
+            equipment.Play();
+        }
+
+        void Update() => TickCombat(null);
+
+        // GroundWalk owns camera rotation, interaction keys and map focus in F6.
+        bool controlStarted;
+        public void TickCombat(GroundWalk walk)
         {
+            controlStarted=true;
             float dt = Time.deltaTime;
-            if (Input.GetKeyDown(KeyCode.Escape) && !dead) TogglePause();
+            if (!walk && Input.GetKeyDown(KeyCode.Escape) && !dead) TogglePause();
             if (!paused && !dead && Time.timeScale > 0f)
             {
                 // fare: Godot relative pikseli (eski Input "Mouse X" duyarlılığı 0,1)
                 Vector2 rel = new Vector2(Input.GetAxisRaw("Mouse X"), -Input.GetAxisRaw("Mouse Y")) / 0.1f;
                 lookInput += rel;
-                transform.Rotate(0f, rel.x * mouseSensitivity * Mathf.Rad2Deg, 0f);
-                pitch = Mathf.Clamp(pitch + rel.y * mouseSensitivity * Mathf.Rad2Deg, -80f, 80f);
-                cam.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+                if (!walk)
+                {
+                    transform.Rotate(0f, rel.x * mouseSensitivity * Mathf.Rad2Deg, 0f);
+                    pitch = Mathf.Clamp(pitch + rel.y * mouseSensitivity * Mathf.Rad2Deg, -80f, 80f);
+                    cam.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+                }
 
                 if (Input.GetKeyDown(KeyCode.Alpha0)) ChangeState(State.EMPTY_HANDS);
-                else if (Input.GetKeyDown(KeyCode.Alpha1)) ChangeState(State.PISTOL);
-                else if (Input.GetKeyDown(KeyCode.Alpha2)) ChangeState(State.SHOTGUN);
-                else if (Input.GetKeyDown(KeyCode.Alpha3)) ChangeState(State.RIFLE);
+                else if (Input.GetKeyDown(KeyCode.Alpha1) && Owns(1)) ChangeState(State.PISTOL);
+                else if (Input.GetKeyDown(KeyCode.Alpha2) && Owns(2)) ChangeState(State.SHOTGUN);
+                else if (Input.GetKeyDown(KeyCode.Alpha3) && Owns(3)) ChangeState(State.RIFLE);
+                else if (Input.mouseScrollDelta.y != 0f) CycleWeapon(Input.mouseScrollDelta.y < 0f ? 1 : -1);
 
-                HandleMovement(dt);
+                HandleMovement(dt,walk ? walk.SpeedLimit : float.PositiveInfinity);
 
                 if (currentState != State.RIFLE)
                 {
-                    if (Input.GetMouseButtonDown(0)) Shoot();
+                    AlternateFire(walk);
+                    if (Input.GetMouseButtonDown(0) && !ElectricInput) Shoot();
                 }
                 else
                 {
                     if (rifleCooldown > 0f) rifleCooldown -= dt;
-                    if (Input.GetMouseButton(0))
+                    if (Input.GetMouseButton(0) && ammo[(int)State.RIFLE] > 0)
                     {
                         if (rifleCooldown <= 0f) ShootRifle();
                     }
@@ -180,9 +408,27 @@ namespace Hegemony.Port
         }
 
         // ---------------------------------------------------------------- durumlar
+        void CycleWeapon(int dir)
+        {
+            int cur = (int)currentState;
+            for (int k = 1; k <= 3; k++)
+            {
+                int i = ((cur - 1 + dir * k) % 3 + 3) % 3 + 1;   // 1..3 arasında döner
+                if (Owns(i)) { ChangeState((State)i); return; }
+            }
+        }
+
         public void ChangeState(State s)
         {
+            if (currentState == s && (Charging || (s == State.SHOTGUN && isFiring))) return;
+            CancelWindup();
+            fx?.ClearPistol();
+            FiredShells = 0;
+            lastArc = -10;
+            bool equipped=currentState!=s;
             currentState = s;
+            if(equipped && controlStarted)PlayEquip();
+            selectSerial++;
             isFiring = false;
             if (s == State.EMPTY_HANDS) hands.Play("default");
             else if (s == State.PISTOL) { pistol.Play("pistol_idle"); SlideInWeapon(); }
@@ -195,7 +441,8 @@ namespace Hegemony.Port
         // ---------------------------------------------------------------- ateş
         public void Shoot()
         {
-            if (currentState == State.SHOTGUN && isFiring) return;
+            if (Charging || (currentState == State.SHOTGUN && isFiring)) return;
+            if (currentState != State.EMPTY_HANDS && !TakeAmmo(currentState)) return;   // boş: ateş yok (HUD sayacı yanıp söner)
             if (currentState == State.PISTOL) ShootPistol();
             else if (currentState == State.SHOTGUN) ShootShotgun();
         }
@@ -229,6 +476,7 @@ namespace Hegemony.Port
             isFiring = true;
             pistol.SetFrame(0);
             pistol.Play("pistol_shoot");
+            fx.PistolFlash(false);
             pistolSound.Pitch = G.RandRange(0.95f, 1.05f);
             pistolSound.Play();
             if (PortGame.Instance != null) PortGame.Instance.OnPlayerFired();
@@ -240,34 +488,48 @@ namespace Hegemony.Port
             }
         }
 
-        void ShootShotgun()
+        static int ShotgunDamage(float distance, int shells)
         {
+            if (distance > SHOTGUN_MAX_RANGE) return 0;
+            // The third shell adds close-range damage only. Single shots retain accuracy at range.
+            float near = Mathf.InverseLerp(SHOTGUN_CLOSE_RANGE, 15f, distance);
+            float far = Mathf.InverseLerp(15f, SHOTGUN_MAX_RANGE, distance);
+            float damage = shells == 1
+                ? Mathf.Lerp(60f, 50f, near) - 20f * far
+                : Mathf.Lerp(shells == 3 ? 225f : 150f, 100f, near) - 75f * far;
+            return Mathf.RoundToInt(damage);
+        }
+
+        void ShootShotgun(int shells = 1)
+        {
+            FiredShells = shells;
             isFiring = true;
             shotgun.SetFrame(0);
             shotgun.Play("shotgun_shoot");
-            shotgunSound.Play();
+            if (shells >= 2 && doubleBlast.clip)
+            {
+                var clip = shells == 3 && tripleBlast ? tripleBlast : doubleBlast.clip;
+                doubleBlast.Stop();
+                doubleBlast.PlayOneShot(clip, G.DbToLinear(3.5f));
+            }
+            else shotgunSound.Play();
             if (PortGame.Instance != null) PortGame.Instance.OnPlayerFired();
             IPortDamageable t; Vector3 p;
             if (Aim(out t, out p))
             {
                 float dist = Vector3.Distance(transform.position, p);
-                if (dist <= SHOTGUN_MAX_RANGE && t != null)
+                int damage = ShotgunDamage(dist, shells);
+                if (damage > 0 && t != null)
                 {
                     bulletImpact.Play();
-                    int damage;
-                    if (dist <= SHOTGUN_CLOSE_RANGE) damage = SHOTGUN_CLOSE_DAMAGE;
-                    else
-                    {
-                        float k = (dist - SHOTGUN_CLOSE_RANGE) / (SHOTGUN_MAX_RANGE - SHOTGUN_CLOSE_RANGE);
-                        damage = (int)Mathf.Lerp(SHOTGUN_CLOSE_DAMAGE, SHOTGUN_LONG_DAMAGE, k);
-                    }
-                    t.TakeDamage(damage, p, "shotgun", t.IsHeadshotPoint(p));
+                    t.TakeDamage(damage, p, "shotgun", t.IsHeadshotPoint(p), shells);
                 }
             }
         }
 
         void ShootRifle()
         {
+            if (!TakeAmmo(State.RIFLE)) return;
             isFiring = true;
             rifleCooldown = RIFLE_FIRE_RATE;
             rifle.SetFrame(0);
@@ -299,7 +561,30 @@ namespace Hegemony.Port
         {
             if (currentState != State.SHOTGUN) return;
             if (shotgun.animation == "shotgun_shoot") { shotgun.Play("shotgun_pump"); pumpSound.Play(); }
-            else if (shotgun.animation == "shotgun_pump") { shellEjection.Play(); isFiring = false; shotgun.Play("shotgun_idle"); }
+            else if (shotgun.animation == "shotgun_pump")
+            {
+                FiredShells = 0;
+                isFiring = false;
+                shotgun.Play("shotgun_idle");
+            }
+        }
+
+        public void CasingsLanded(int count)
+        {
+            if (count == 1) shellEjection.Play();
+            else StartCoroutine(CasingImpacts(count));
+        }
+
+        IEnumerator CasingImpacts(int count)
+        {
+            // Shuffle the prominent and quieter impacts without cutting off the previous ring.
+            int loud = UnityEngine.Random.Range(0, count);
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0) yield return new WaitForSeconds(UnityEngine.Random.Range(.047f, .135f));
+                float gain = i == loud ? 0f : UnityEngine.Random.Range(-6f, -2f);
+                if (shellEjection.clip) shellEjection.source.PlayOneShot(shellEjection.clip, G.DbToLinear(shellEjection.volumeDb + gain));
+            }
         }
 
         void OnRifleFinished()
@@ -321,16 +606,19 @@ namespace Hegemony.Port
         public void SetSlowMotion(float k)
         {
             slowScale = k;
+            steps.SetPitch(k);
+            doubleBlast.pitch = arcRise.pitch = arc.pitch = k;
+            heatHold.pitch = rise.pitch = k;
             foreach (var s in new[] { shotgunSound, pumpSound, spark, shellEjection }) s.SetTimeScale(k);
         }
 
         // ---------------------------------------------------------------- hareket
-        public void HandleMovement(float dt)
+        public void HandleMovement(float dt,float speedLimit=float.PositiveInfinity)
         {
             bool onFloor = body.isGrounded;
             if (!onFloor) velocity.y -= GRAVITY * dt;
             else if (velocity.y < 0f) velocity.y = -0.5f;
-            if (Input.GetKeyDown(KeyCode.Space) && onFloor) velocity.y = JUMP_VELOCITY;
+            if (speedLimit>0 && Input.GetKeyDown(KeyCode.Space) && onFloor) velocity.y = JUMP_VELOCITY;
 
             Vector2 input = new Vector2(
                 (Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f),
@@ -339,7 +627,8 @@ namespace Hegemony.Port
             Vector3 dir = (transform.right * input.x + transform.forward * input.y);
             if (dir.sqrMagnitude > 0f) dir.Normalize();
             float speed = (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) ? SPRINT_SPEED : SPEED;
-            Vector3 target = dir * speed;
+            Vector3 target = dir * Mathf.Min(speed,speedLimit);
+            if(speedLimit<=0)velocity.x=velocity.z=0;
             if (dir != Vector3.zero)
             {
                 velocity.x = G.MoveToward(velocity.x, target.x, ACCEL * dt);
@@ -350,7 +639,11 @@ namespace Hegemony.Port
                 velocity.x = G.MoveToward(velocity.x, 0f, FRICTION * dt);
                 velocity.z = G.MoveToward(velocity.z, 0f, FRICTION * dt);
             }
+            Vector3 before = transform.position;
             var flags = body.Move(velocity * dt);
+            Vector3 travel = transform.position - before;
+            travel.y = 0;
+            steps.Advance(travel, body.isGrounded, dt, BOB_FREQ, SPEED);
             if ((flags & CollisionFlags.Above) != 0 && velocity.y > 0f) velocity.y = 0f;
             // duvara çarpınca hız kesilir (move_and_slide)
             Vector3 real = body.velocity;
@@ -380,8 +673,7 @@ namespace Hegemony.Port
             Vector2 off = Vector2.zero;
             if (moving)
             {
-                bobTimer += dt;
-                float ph = bobTimer * BOB_FREQ * Mathf.PI * 2f;
+                float ph = steps.Phase * Mathf.PI * 2f;
                 off.y = (1f - Mathf.Cos(ph)) * 0.5f * BOB_AMP * 1.4f;
                 off.x = Mathf.Sin(ph * 0.5f) * WALK_SWAY_X;
             }
@@ -411,6 +703,7 @@ namespace Hegemony.Port
             currentHealth = Mathf.Clamp(currentHealth, 0f, MAX_HEALTH);
             currentArmor = Mathf.Clamp(currentArmor, 0f, MAX_ARMOR);
             damageFlash = 0.38f;
+            HelmetHud.Hit(Mathf.Clamp01(0.45f + amount / 40f));
             if (currentHealth <= 0f) Die();
         }
 
@@ -422,6 +715,7 @@ namespace Hegemony.Port
 
         void Die()
         {
+            CancelWindup();
             dead = true;
             Time.timeScale = 0f;
             Cursor.lockState = CursorLockMode.None;
@@ -430,6 +724,7 @@ namespace Hegemony.Port
 
         void TogglePause()
         {
+            CancelWindup();
             paused = !paused;
             Time.timeScale = paused ? 0f : slowScale;
             Cursor.lockState = paused ? CursorLockMode.None : CursorLockMode.Locked;
@@ -462,16 +757,78 @@ namespace Hegemony.Port
         {
             var f = a.Current;
             if (f == null || t == null) return;
-            float gx = gunX + d.px, gy = gunY + d.py;
+            float gx = gunX + d.px, gy = (a == shotgun ? GunBaseY : gunY) + d.py;
             float rx = d.centered ? -f.w / 2f + d.ox : d.ox;
             float ry = d.centered ? -f.h / 2f + d.oy : d.oy;
             var r = ToScreen(gx + rx * d.sx, gy + ry * d.sy, f.w * d.sx, f.h * d.sy);
             if (d.flipH) { r.x += r.width; r.width = -r.width; }
-            Graphics.DrawTexture(r, t, PortData.UV(t, f.sx, f.sy, f.sw, f.sh), 0, 0, 0, 0);
+            var uv = PortData.UV(t, f.sx, f.sy, f.sw, f.sh);
+            if (Charging && a == shotgun && heatMat)
+            {
+                heatMat.SetFloat("_Heat", BarrelHeat);
+                heatMat.SetVector("_Frame", new Vector4(uv.x, uv.yMax, uv.width, uv.height));
+                Graphics.DrawTexture(r, t, uv, 0, 0, 0, 0, heatMat);
+            }
+            else Graphics.DrawTexture(r, t, uv, 0, 0, 0, 0);
+        }
+
+        int weaponFrame=-1;
+        bool cameraPass;
+        void DrawForeground()
+        {
+                if(PortGame.Instance && PortGame.Instance.ground && (PortGame.Instance.ground.InPod || PortGame.Instance.ground.LeavingPod))return;
+                fx.DrawBehind();
+                if (currentState == State.PISTOL) DrawPistol();
+                if (currentState == State.EMPTY_HANDS) DrawWeapon(hands, sHands, tHands);
+                if (currentState == State.SHOTGUN) DrawWeapon(shotgun, sShotgun, tShotgun);
+                if (currentState == State.RIFLE) DrawWeapon(rifle, sRifle, tRifle);
+                fx.DrawFront();
+        }
+
+        // The camera pass runs outside IMGUI. Rotate casings and arcs in pixel space.
+        internal Matrix4x4 StartRotation(float degrees,Vector2 pivot)
+        {
+            if(cameraPass){
+                GL.PushMatrix();
+                var p=new Vector3(pivot.x,pivot.y,0);
+                GL.MultMatrix(Matrix4x4.Translate(p)*Matrix4x4.Rotate(Quaternion.Euler(0,0,degrees))*Matrix4x4.Translate(-p));
+                return Matrix4x4.identity;
+            }
+            var previous=GUI.matrix;
+            GUIUtility.RotateAroundPivot(degrees,pivot);
+            return previous;
+        }
+        internal void EndRotation(Matrix4x4 previous)
+        {
+            if(cameraPass)GL.PopMatrix();
+            else GUI.matrix=previous;
+        }
+        void ArcStrip(Rect rect,Color color)
+        {
+            if(cameraPass)Graphics.DrawTexture(rect,Texture2D.whiteTexture,new Rect(0,0,1,1),0,0,0,0,color);
+            else Fill(rect,color);
+        }
+        public void RenderForeground(RenderTexture frame)
+        {
+            var previous=RenderTexture.active;
+            RenderTexture.active=frame;
+            GL.PushMatrix();
+            GL.LoadPixelMatrix(0,Screen.width,Screen.height,0);
+            cameraPass=true;
+            try{
+                DrawForeground();
+                weaponFrame=Time.frameCount;
+            }finally{
+                cameraPass=false;
+                GL.PopMatrix();
+                RenderTexture.active=previous;
+            }
         }
 
         GUIStyle label, big;
-        void OnGUI()
+        void OnGUI() => DrawCombat();
+
+        public void DrawCombat()
         {
             if (label == null)
             {
@@ -484,22 +841,17 @@ namespace Hegemony.Port
             {
                 // HUD (Godot Hud katmanı)
                 label.fontSize = Mathf.Max(10, (int)(20 * s));
-                Box(new Rect(20 * s + CanvasLeft, 975 * s, 175 * s, 107 * s), new Color(0.2833841f, 0.70454514f, 0.28316227f), "HP: " + (int)currentHealth);
-                Box(new Rect(208 * s + CanvasLeft, 975 * s, 177 * s, 107 * s), new Color(0f, 0.63832706f, 0.94489855f), "ARMOR: " + (int)currentArmor);
-                if (PortGame.Instance != null) PortGame.Instance.DrawMessages(s);
-                // silahlar (CanvasLayer 10)
-                fx.DrawBehind();
-                if (currentState == State.PISTOL) DrawWeapon(pistol, sPistol, tPistol);
-                if (currentState == State.EMPTY_HANDS) DrawWeapon(hands, sHands, tHands);
-                if (currentState == State.SHOTGUN) DrawWeapon(shotgun, sShotgun, tShotgun);
-                if (currentState == State.RIFLE) DrawWeapon(rifle, sRifle, tRifle);
-                fx.DrawFront();
+                if (!HelmetHud.Active) Box(new Rect(20 * s + CanvasLeft, 975 * s, 175 * s, 107 * s), new Color(0.2833841f, 0.70454514f, 0.28316227f), "HP: " + (int)currentHealth);
+                if (!HelmetHud.Active) Box(new Rect(208 * s + CanvasLeft, 975 * s, 177 * s, 107 * s), new Color(0f, 0.63832706f, 0.94489855f), "ARMOR: " + (int)currentArmor);
+                if (PortGame.Instance != null && !HelmetHud.Active) PortGame.Instance.DrawMessages(s);
+                if(weaponFrame!=Time.frameCount)DrawForeground();
                 // artı işareti
                 float cx = Screen.width * 0.5f, cy = Screen.height * 0.5f;
-                Fill(new Rect(cx - 1 * s, cy - 6 * s, 2 * s, 12 * s), Color.red);
-                Fill(new Rect(cx - 6 * s, cy - 1 * s, 12 * s, 2 * s), Color.red);
+                if (!HelmetHud.Active) Fill(new Rect(cx - 1 * s, cy - 6 * s, 2 * s, 12 * s), Color.red);
+                if (!HelmetHud.Active) Fill(new Rect(cx - 6 * s, cy - 1 * s, 12 * s, 2 * s), Color.red);
                 if (damageFlash > 0f) Fill(new Rect(0, 0, Screen.width, Screen.height), new Color(1, 0, 0, damageFlash));
             }
+            if (HelmetHud.Active) HelmetHud.Instance.DrawVisor();
             if (paused) PauseMenu(s);
             if (dead) DeathScreen(s);
         }

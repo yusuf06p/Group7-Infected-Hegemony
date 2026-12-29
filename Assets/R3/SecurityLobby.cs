@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public class SecurityLobby:MonoBehaviour {
     public GroundWalk walk;
@@ -29,6 +29,7 @@ public class SecurityLobby:MonoBehaviour {
         }
         if(Front(target)){
             failed=true;noticeUntil=Time.time+4;
+            if(Hegemony.Port.HelmetHud.Active)Hegemony.Port.HelmetHud.Alert("HUD_LOCK_FAULT",3);
             return true;
         }
         return false;
@@ -46,7 +47,7 @@ public class SecurityLobby:MonoBehaviour {
         style.normal.textColor=amber;
         void RectFill(Rect r,Color c){GUI.color=c;GUI.DrawTexture(r,Texture2D.whiteTexture);GUI.color=Color.white;}
         if(!reading){
-            if(failed && Time.time<noticeUntil){
+            if(!Hegemony.Port.HelmetHud.Active && failed && Time.time<noticeUntil){
                 var r=new Rect(Screen.width/2-195,Screen.height*.18f,390,46);
                 RectFill(r,new Color(.025f,.065f,.082f,.95f));GUI.Label(r,"Kilit arızası. Başka bir yol bul.",style);
             }
@@ -54,7 +55,7 @@ public class SecurityLobby:MonoBehaviour {
         }
         float w=Mathf.Min(Screen.width*.84f,760),h=Mathf.Min(Screen.height*.76f,428);
         float x=(Screen.width-w)/2,y=(Screen.height-h)/2;
-        RectFill(new Rect(0,0,Screen.width,Screen.height),new Color(0,.02f,.05f,.65f));
+        Hegemony.Port.HelmetHud.DocumentBackdrop();
         RectFill(new Rect(x,y,w,h),new Color(.024f,.068f,.092f,.98f));
         RectFill(new Rect(x,y,w,4),amber);
         style.alignment=TextAnchor.MiddleLeft;

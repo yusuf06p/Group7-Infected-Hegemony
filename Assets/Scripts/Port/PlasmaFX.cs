@@ -12,19 +12,50 @@ namespace Hegemony.Port
         readonly Texture2D flashTex, cloudTex, shellTex;
         float time = 10f, nextCloud, nextSteam;
         bool fired;
-        Vector2 shellStart;
+        float ventDelay;
+        // Keep flying after the pump ends, including during the next shot.
+        sealed class Ejection
+        {
+            public Vector2 start;
+            public int count, step, pattern;
+            public float elapsed, pose, previousPose;
+        }
+        // Columns are ejection order. Each entry selects one of the original arcs.
+        static readonly int[,] paths = { {0,1,2}, {2,1,0}, {1,0,2}, {0,2,1} };
+        static readonly int[,] releaseSteps = { {0,1,2}, {0,1,3}, {0,2,3}, {0,2,3} };
+        readonly System.Random patternRandom = new System.Random();
+        int lastPattern = -1;
+
+        int PickPattern(int count)
+        {
+            if (count == 1) return 0;
+            int n = paths.GetLength(0);
+            int pick = patternRandom.Next(lastPattern < 0 ? n : n - 1);
+            if (lastPattern >= 0 && pick >= lastPattern) pick++;
+            lastPattern = pick;
+            return pick;
+        }
+
+        readonly List<Ejection> flights = new List<Ejection>();
         readonly System.Random rng = new System.Random(3261);
 
-        class Puff { public Vector2 origin, speed, pos; public float age, life, phase; public int index; }
+        class Puff { public bool blue; public Vector2 origin, speed, pos; public float age, life, phase; public int index; }
         readonly List<Puff> particles = new List<Puff>();
 
         // çizim durumu
         bool flareVisible; int flareIndex; Vector2 flarePos;
-        bool casingVisible; int casingIndex; Vector2 casingPos; float casingRot;
+        readonly Material arcGlow, blueSteam;
+        float flashAge = 10, nextVapor, coilPower, burst;
+        bool electric;
+        static readonly int CoilPoint = Shader.PropertyToID("_CoilPoint");
 
         public PlasmaFX(PortPlayer p)
         {
             player = p;
+            var shader = Resources.Load<Shader>("Port/CoilGlow");
+            if (shader && shader.isSupported) arcGlow = new Material(shader);
+            var steamShader = Resources.Load<Shader>("Port/BlueSteam");
+            if (steamShader && steamShader.isSupported) blueSteam = new Material(steamShader);
             P = PortData.Root.plasma;
             flashTex = PortData.Tex("p_flash");
             cloudTex = PortData.Tex("p_clouds");
@@ -40,8 +71,9 @@ namespace Hegemony.Port
                 time = 0f;
                 nextCloud = 0.045f;
                 nextSteam = 0.075f;
+                if (player.FiredShells >= 2) EmitPuff(Point(263, 121), true);
+                if (player.FiredShells == 3) EmitPuff(Point(320, 146), true);
                 fired = false;
-                casingVisible = false;
             }
         }
 
@@ -66,25 +98,97 @@ namespace Hegemony.Port
 
         static Vector2 Snap(Vector2 v, float s) { return new Vector2(Mathf.Round(v.x / s) * s, Mathf.Round(v.y / s) * s); }
 
-        void EmitPuff(Vector2 src, bool steam)
+        void EmitPuff(Vector2 src, bool steam, bool blue = false)
         {
             int index = (steam ? 30 : 0) + 10 * rng.Next(0, 3);
             var speed = steam ? new Vector2(Rand(-28, 14), Rand(-127, -91)) : new Vector2(Rand(-130, -78), Rand(-188, -150));
-            particles.Add(new Puff { origin = src, speed = speed, pos = src, age = 0f, life = steam ? 0.44f : 0.79f, index = index, phase = Rand(0, 6.28f) });
+            particles.Add(new Puff { blue = blue, origin = src, speed = speed, pos = src, age = 0f, life = steam ? 0.44f : 0.79f, index = index, phase = Rand(0, 6.28f) });
+        }
+
+        public void Dispose()
+        {
+            if (arcGlow) Object.Destroy(arcGlow);
+            if (blueSteam) Object.Destroy(blueSteam);
+            Shader.SetGlobalVector(CoilPoint, Vector4.zero);
+        }
+
+        public void ClearPistol()
+        {
+            flashAge = 10;
+            burst = coilPower = nextVapor = 0;
+            Shader.SetGlobalVector(CoilPoint, Vector4.zero);
+        }
+
+        public void PistolFlash(bool charged)
+        {
+            electric = charged;
+            flashAge = nextVapor = 0;
+        }
+
+        void TickPistol(float dt)
+        {
+            if (player.currentState != PortPlayer.State.PISTOL) return;
+            flashAge += dt;
+            float k = player.WindupFraction;
+            float tail = Mathf.Clamp01(1f - flashAge / (electric ? .20f : .145f));
+            burst = tail * (electric ? 1.35f : 1f);
+            coilPower = Mathf.Max(burst, k * (.96f + .04f * Mathf.Sin(Time.time * 25)));
+            if (player.Charging || flashAge < (electric ? .43f : .32f))
+            {
+                nextVapor -= dt;
+                if (nextVapor <= 0)
+                {
+                    EmitPuff(player.PistolPoint(true) + new Vector2(Rand(-28,28),-12), true, true);
+                    nextVapor = player.Charging ? .13f : .098f;
+                }
+            }
+            Vector3 pos = player.cam.transform.TransformPoint(.26f,-.16f,.57f);
+            Shader.SetGlobalVector(CoilPoint,new Vector4(pos.x,pos.y,pos.z,coilPower * 2.7f + burst * 3f));
+        }
+
+        void Glow(Vector2 pos,float size,float power,float flare)
+        {
+            if (!arcGlow || power <= 0) return;
+            arcGlow.SetFloat("_Power",power);
+            arcGlow.SetFloat("_Flare",flare);
+            var r = player.ToScreen(pos.x-size*.5f,pos.y-size*.5f,size,size);
+            Graphics.DrawTexture(r,Texture2D.whiteTexture,arcGlow);
+        }
+
+        public void DrawPistolLight()
+        {
+            Glow(player.PistolPoint(true),302,coilPower,0);
+            Glow(player.PistolPoint(false),electric ? 430 : 340,burst,1);
         }
 
         public void Tick(float dt)
         {
             time += dt;
+            TickPistol(dt);
             bool live = player.currentState == PortPlayer.State.SHOTGUN;
-            flareVisible = live && time < 0.135f;
+            bool triple = player.FiredShells == 3;
+            float flashDuration = triple ? .175f : .135f;
+            flareVisible = live && time < flashDuration;
             if (flareVisible)
             {
-                flareIndex = Mathf.Min(3, (int)(time / 0.033f));
+                flareIndex = Mathf.Min(3, (int)(4f * time / flashDuration));
                 flarePos = Point(168, 87);
             }
             // kameraya bağlı kırmızı ışık: servis koridoru gölgelendiricisi _FlashPoint ile okur
-            float energy = 6.5f * Mathf.Pow(Mathf.Max(0f, 1f - time / 0.155f), 2f);
+            float energy = (triple ? 16f : player.FiredShells == 2 ? 10f : 6.5f) * Mathf.Pow(Mathf.Max(0f, 1f - time / (triple ? .2f : .155f)), 2f);
+            if (live && player.Charging)
+            {
+                float heat = player.BarrelHeat;
+                energy += heat * heat * (3.6f + .25f * Mathf.Sin(Time.time * 23f));
+                ventDelay -= dt;
+                if (heat > .2f && ventDelay <= 0)
+                {
+                    float rib = Rand(0, 1);
+                    EmitPuff(Point(245 + 82 * rib, 113 + 35 * rib), true);
+                    ventDelay = Mathf.Lerp(.16f, .065f, heat);
+                }
+            }
+            else ventDelay = 0;
             var cam = player.cam.transform;
             Vector3 lp = cam.TransformPoint(new Vector3(P.lightPos[0], P.lightPos[1], -P.lightPos[2]));
             Shader.SetGlobalVector("_FlashPoint", new Vector4(lp.x, lp.y, lp.z, energy * (4f / 6.5f)));
@@ -97,26 +201,39 @@ namespace Hegemony.Port
             if (live && time >= nextSteam && time < 0.84f)
             {
                 int k = (int)(nextSteam * 10f) % 3;
-                EmitPuff(Point(186 + k * 13, 98 + k * 7), true);
+                EmitPuff(Point(245 + k * 40, 113 + k * 17), true);
                 nextSteam += 0.112f;
             }
             var g = player.shotgun;
             bool pumping = g.animation == "shotgun_pump";
-            if (live && !fired && pumping && g.frame >= 2)
+            for (int j = flights.Count - 1; j >= 0; j--)
+            {
+                var flight = flights[j];
+                flight.elapsed += dt;
+                // Original pump cadence, then repeat the final pose duration.
+                while (true)
+                {
+                    float span = P.span[Mathf.Min(9 + flight.step, 15)];
+                    if (flight.elapsed < span) break;
+                    flight.elapsed -= span;
+                    flight.previousPose = flight.pose;
+                    flight.pose += span;
+                    flight.step++;
+                }
+                // A low arc may land before a higher one that was ejected earlier.
+                bool landed = true;
+                for (int i = 0; i < flight.count; ++i)
+                    if (ShellPosition(flight, i, flight.previousPose).y < 1080f) { landed = false; break; }
+                if (landed)
+                {
+                    player.CasingsLanded(flight.count);
+                    flights.RemoveAt(j);
+                }
+            }
+            if (live && !fired && pumping && g.frame >= 2 && player.FiredShells > 0)
             {
                 fired = true;
-                shellStart = Point(555, 205);
-            }
-            if (fired)
-            {
-                float t = 0f;
-                int end = pumping ? 7 + g.frame : 16;
-                for (int i = 9; i < end; i++) t += P.span[i];
-                casingVisible = live && time < 0.96f;
-                casingPos = Snap(shellStart + new Vector2(1380f * t, -1370f * t + 4520f * t * t), 3f);
-                casingIndex = t < 0.073f ? 0 : (t < 0.154f ? 1 : 2);
-                float[] back = { 0f, 0.76f, 1.32f };
-                casingRot = Mathf.Round((5.2f * t - back[casingIndex]) / 0.09f) * 0.09f;
+                flights.Add(new Ejection { start = Point(555,205), count = player.FiredShells, pattern = PickPattern(player.FiredShells) });
             }
             for (int j = particles.Count - 1; j >= 0; j--)
             {
@@ -128,36 +245,71 @@ namespace Hegemony.Port
             }
         }
 
-        void Cell(Texture2D tex, int[] rects, int i, Vector2 center, float scale, Vector2 offset)
+        void Cell(Texture2D tex, int[] rects, int i, Vector2 center, float scale, Vector2 offset, Material tint = null)
         {
             int k = i * 4;
             float w = rects[k + 2], h = rects[k + 3];
             var r = player.ToScreen(center.x + offset.x * scale - w * scale / 2f, center.y + offset.y * scale - h * scale / 2f, w * scale, h * scale);
-            Graphics.DrawTexture(r, tex, PortData.UV(tex, rects[k], rects[k + 1], w, h), 0, 0, 0, 0);
+            var uv = PortData.UV(tex, rects[k], rects[k + 1], w, h);
+            if (tint) Graphics.DrawTexture(r, tex, uv, 0, 0, 0, 0, tint);
+            else Graphics.DrawTexture(r, tex, uv, 0, 0, 0, 0);
         }
 
         // z_index -1: parlama silahın arkasında
         public void DrawBehind()
         {
             if (player.currentState != PortPlayer.State.SHOTGUN) return;
-            if (flareVisible) Cell(flashTex, P.flash, flareIndex, flarePos, 3f, Vector2.zero);
+            if (flareVisible) Cell(flashTex, P.flash, flareIndex, flarePos, player.FiredShells == 3 ? 9f : player.FiredShells == 2 ? 6.5f : 3f, Vector2.zero);
         }
 
-        // fişek ve bulutlar silahın önünde
+        float ShellDelay(Ejection flight, int i)
+        {
+            int step = releaseSteps[flight.pattern,i];
+            float delay = 0;
+            for (int j = 0; j < step; j++) delay += P.span[9+j];
+            return delay;
+        }
+
+        Vector2 ShellPosition(Ejection flight, int i, float pose)
+        {
+            float t = Mathf.Max(0, pose - ShellDelay(flight,i));
+            int path = paths[flight.pattern,i];
+            float vx = path == 0 ? 1380 : path == 1 ? 1210 : 1020;
+            float vy = path == 0 ? -1370 : path == 1 ? -980 : -1620;
+            float dx = vx*t;
+            // Leave room for the rotated shell at the right edge.
+            float room = Mathf.Max(0, 960f + 540f*Screen.width/Screen.height - 72f - flight.start.x);
+            float bend = room * .68f;
+            if (room > 0 && dx > bend)
+                dx = room - (room-bend)*Mathf.Exp(-(dx-bend)/(room-bend));
+            return Snap(flight.start + new Vector2(dx,vy*t+4520f*t*t),3f);
+        }
+
         public void DrawFront()
         {
-            if (casingVisible && player.currentState == PortPlayer.State.SHOTGUN)
+            foreach (var flight in flights)
+            for (int i = 0; i < flight.count; i++)
             {
-                var m = GUI.matrix;
-                var c = player.ToScreen(casingPos.x, casingPos.y, 0, 0).position;
-                GUIUtility.RotateAroundPivot(casingRot * Mathf.Rad2Deg, c);
-                Cell(shellTex, P.shells, casingIndex, casingPos, 3f, Vector2.zero);
-                GUI.matrix = m;
+                float t = flight.pose - ShellDelay(flight,i);
+                if (t < 0) continue;
+                if (ShellPosition(flight,i,flight.previousPose).y >= 1080f) continue;
+                Vector2 pos = ShellPosition(flight,i,flight.pose);
+                // Keep the last visible pose straddling the bottom at the original cadence.
+                if (pos.y > 1080f) pos.y = 1092f;
+                int index = t < .073f ? 0 : t < .154f ? 1 : 2;
+                float back = index == 0 ? 0 : index == 1 ? .76f : 1.32f;
+                int path = paths[flight.pattern,i];
+                float rotation = Mathf.Round(((5.2f+path)*t-back+path*.28f)/.09f)*.09f;
+                var m=player.StartRotation(rotation*Mathf.Rad2Deg,player.ToScreen(pos.x,pos.y,0,0).position);
+                Cell(shellTex,P.shells,index,pos,3f,Vector2.zero);
+                player.EndRotation(m);
             }
             foreach (var p in particles)
             {
+                if (p.blue && !blueSteam) continue;
+                if (!p.blue && player.currentState == PortPlayer.State.PISTOL) continue;
                 int idx = p.index + Mathf.Min(9, (int)(p.age / p.life * 10f));
-                Cell(cloudTex, P.clouds, idx, p.pos, 3f, new Vector2(0, -16));
+                Cell(cloudTex, P.clouds, idx, p.pos, 3f, new Vector2(0, -16), p.blue ? blueSteam : null);
             }
         }
     }

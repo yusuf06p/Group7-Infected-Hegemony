@@ -2328,7 +2328,7 @@
   {
    "key": "player_PistolSound",
    "file": "player_PistolSound",
-   "volumeDb": 7.84899997711182,
+   "volumeDb": 6.349,
    "pitch": 1.0,
    "polyphony": 4,
    "is3d": false,

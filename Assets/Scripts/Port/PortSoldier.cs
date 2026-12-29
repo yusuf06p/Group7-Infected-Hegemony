@@ -29,8 +29,10 @@ namespace Hegemony.Port
         SoldierSettle settle;
         bool deathFinished;
 
+        public bool IsCorpse => isDead;
         public SpriteHitbox Hitbox { get { return hb; } }
         public Collider BodyCollider { get { return cc; } }
+        public float CapsuleCenterY { get { return cc != null ? cc.center.y : 3.25f; } }
 
         void Awake()
         {
@@ -59,11 +61,15 @@ namespace Hegemony.Port
 
             var g = gameObject;
             shootSound = PortSound.Create(g, "Soldier_ShootSound");
-            deathSound = PortSound.Create(g, "Soldier_DeathSound");
+            deathSound = PortSound.Create(g, "Soldier_ScreamV2");
+            deathSound.volumeDb = 0f;
             painSound = PortSound.Create(g, "Soldier_PainSound");
             headshotSound = PortSound.Create(g, "Soldier_HeadShot");
             bloodSplashSound = PortSound.Create(g, "Soldier_BloodSplash");
-            screamSound = PortSound.Create(g, "Soldier_ScreamV2");     // trial.gd: asker_ciglik
+            screamSound = PortSound.Create(g, "Soldier_ScreamV2");
+            var wail = Resources.Load<AudioClip>("Port/snd/Soldier_SplitWail");
+            if (wail) screamSound.clip = wail;
+            screamSound.volumeDb = 0f;
             settle = new SoldierSettle(this, sprite, hb, PortSound.Create(g, "Soldier_Snap"));
             sprite.anim.AnimationFinished += () => deathFinished = true;
         }
@@ -71,9 +77,27 @@ namespace Hegemony.Port
         void OnEnable() { PortPlayer.Targets.Add(this); }
         void OnDisable() { PortPlayer.Targets.Remove(this); }
 
+        float shockUntil;
+        public void Shock(float seconds)
+        {
+            if (isDead) return;
+            isAwakened = true;
+            shockUntil = Time.time + seconds;
+            if (PortGame.Instance != null) PortGame.Instance.StartCombat();
+        }
+
         void Update()
         {
             float dt = Time.deltaTime;
+            if (!isDead && Time.time < shockUntil)
+            {
+                if (cc.enabled && !cc.isGrounded)
+                {
+                    velocity.y = Mathf.Min(0f, velocity.y) - GRAVITY * dt;
+                    cc.Move(Vector3.up * (velocity.y * dt));
+                }
+                return;
+            }
             sprite.Tick(dt);
             if (legs != null) legs.Tick(dt);
             settle.Process(dt);
@@ -84,7 +108,11 @@ namespace Hegemony.Port
         {
             var cam = PortPlayer.Instance != null ? PortPlayer.Instance.cam : Camera.main;
             hb.Sync(cam, isDead);
+            Color tint = sprite.modulate;
+            if (!isDead && Time.time < shockUntil)
+                sprite.modulate = ((int)(Time.time * 20) % 2 == 0) ? new Color(.22f,.72f,2f) : new Color(1f,2f,3f);
             sprite.Render(cam);
+            sprite.modulate = tint;
             if (legs != null) legs.Render(cam);
             settle.Late(cam);
         }
@@ -168,11 +196,11 @@ namespace Hegemony.Port
             return hit.y >= transform.position.y + HEAD_HITBOX_HEIGHT;
         }
 
-        public void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot)
+        public void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot, int shells = 0)
         {
             if (isDead) return;
-            PortFX.BloodSplash(hitPoint);
             currentHealth -= amount;
+            PortFX.BloodSplash(hitPoint, currentHealth <= 0, weapon == "shotgun" ? shells : 0);
             isAwakened = true;
             if (PortGame.Instance != null) PortGame.Instance.StartCombat();
             if (weapon == "pistol" && headshot) pistolHeadHits++;
@@ -334,11 +362,23 @@ namespace Hegemony.Port
 
         float FloorY()
         {
-            RaycastHit hit;
-            var from = soldier.transform.position + Vector3.up * 6f;
-            if (Physics.Raycast(from, Vector3.down, out hit, 20f, PortPlayer.WorldMask, QueryTriggerInteraction.Ignore))
-                return hit.point.y;
-            return 0f;
+            var player = PortPlayer.Instance;
+            var playerCol = player != null ? player.body : null;
+            // Gövde merkezinden (~1 m yükseklik) aşağı bak; ZeminKat'taki 3 m tavanlara takılmasın.
+            var from = soldier.transform.position + Vector3.up * soldier.CapsuleCenterY;
+            var hits = Physics.RaycastAll(from, Vector3.down, 20f, PortPlayer.WorldMask, QueryTriggerInteraction.Ignore);
+            float bestDist = float.PositiveInfinity;
+            float bestY = 0f;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (hits[i].collider == playerCol) continue;
+                if (hits[i].distance < bestDist)
+                {
+                    bestDist = hits[i].distance;
+                    bestY = hits[i].point.y;
+                }
+            }
+            return bestDist < float.PositiveInfinity ? bestY : 0f;
         }
 
         void Pose()
@@ -354,8 +394,10 @@ namespace Hegemony.Port
             sprite.offset.x = baseX - (a.frame >= S.landed ? 6f : (a.frame >= 11 ? 8f : 0f));
             if (lastPose < S.knees && a.frame >= S.knees)
             {
-                // zemin + ızgaranın en yüksek noktası (2,4 sanat pikseli): iki parça birlikte hizalanır
-                hb.groundY = FloorY() - soldier.transform.position.y + 2.5f * sprite.pixelSize;
+                // KoridorTam ızgarasında 2,5 piksel pay, ZeminKat düz zemininde 1,5 cm (z-fighting önlemi)
+                bool flatFloor = PortGame.Instance && PortGame.Instance.ground;
+                float lift = flatFloor ? 0.015f : 2.5f * sprite.pixelSize;
+                hb.groundY = FloorY() - soldier.transform.position.y + lift;
                 hb.AlignNow();
             }
             if (lastPose < S.landed && a.frame >= S.landed)
@@ -428,13 +470,14 @@ namespace Hegemony.Port
         {
             if (marked.Contains(key)) return;
             marked.Add(key);
-            PortFX.Stain("Iz" + key, point, normal, key * 1.7f, new Vector2(radius, radius * 0.83f), new Color(0.85f, 0.5f, 0.5f, 1f));
+            PortFX.Spot(point,normal,radius);
         }
 
         void MoveParts(float atTime)
         {
             float ps = sprite.pixelSize;
-            float bound = PortGame.CorridorHalfWidth - 0.35f;
+            bool service=PortGame.Instance && PortGame.Instance.ground && soldier.transform.position.x>18;
+            float bound=service?1.23f:PortGame.CorridorHalfWidth-.35f;
             float floor = FloorY();
             var sp = soldier.transform.position;
             for (int i = 0; i < pieces.Length; i++)
@@ -466,7 +509,7 @@ namespace Hegemony.Port
                     Vector3 start = sp + Launch(origin);
                     Vector3 delta = Launch(new Vector3(direction.x, 0f, direction.y));
                     Vector3 pos = start + delta * travel;
-                    float wall = Mathf.Sign(delta.x) * bound + PortGame.CorridorCenterX;
+                    float wall = Mathf.Sign(delta.x) * bound + (service?25.5f:PortGame.CorridorCenterX);
                     if (Mathf.Abs(delta.x) > 0.001f)
                     {
                         float hit = Mathf.Clamp((wall - start.x) / delta.x, 0f, 2f);
@@ -479,7 +522,7 @@ namespace Hegemony.Port
                         }
                     }
                     pos.y = sp.y + y;
-                    pos.z = Mathf.Clamp(pos.z, PortGame.CorridorMinZ, PortGame.CorridorMaxZ);
+                    if(!service)pos.z = Mathf.Clamp(pos.z, PortGame.CorridorMinZ, PortGame.CorridorMaxZ);
                     part.transform.position = pos;
                     if (u >= 1f) Mark(i, new Vector3(pos.x, floor + 0.015f, pos.z), Vector3.up, 0.68f);
                 }

@@ -33,6 +33,8 @@ public static class PortBuilder
         Mat("PortSprite", "Hegemony/PortSprite");
         Mat("PortDecal", "Hegemony/PortDecal");
         Mat("PortSpread", "Hegemony/PortSpread");
+        Mat("HudDraw", "Hegemony/HudDraw");       // kask HUD'u (HelmetHud)
+        Mat("HudHelmet", "Hegemony/HudHelmet");
         AssetDatabase.SaveAssets();
 
         var scene = EditorSceneManager.OpenScene(Source, OpenSceneMode.Single);

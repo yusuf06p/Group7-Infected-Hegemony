@@ -21,6 +21,8 @@ namespace Hegemony.Port
         public int health, attackDamage;
         float gravity;
         Vector3 velocity;
+        bool ignoringPlayer, corpseGrounded;
+        float corpseFloorY;
 
         static readonly float[] JUMP_FRAME_SHIFT = { 32.9f, -73.2f, -49.1f, -4.7f };   // 96 px/m dokusunda piksel
 
@@ -31,6 +33,7 @@ namespace Hegemony.Port
         EnemyData data;
         PortSound hitSound, deathSound, bloodSplashSound, giggle, jumpscare;
 
+        public bool IsCorpse => Dead;
         public SpriteHitbox Hitbox { get { return hb; } }
         public Collider BodyCollider { get { return cc; } }
         bool Dead { get { return health <= 0; } }
@@ -72,7 +75,12 @@ namespace Hegemony.Port
             deathSound = PortSound.Create(g, "Creature_Death");
             bloodSplashSound = PortSound.Create(g, "Creature_BloodSplash");
             giggle = PortSound.Create(g, "Creature_creature_giggle");
+            var shortCall=Resources.Load<AudioClip>("Port/snd/QRattle1");
+            if(shortCall){giggle.clip=shortCall;giggle.volumeDb=-1;}
             jumpscare = PortSound.Create(g, "Creature_Jumpscare");
+            // The imported Godot data carries +80 dB for this recording.
+            jumpscare.volumeDb=0f;
+            jumpscare.source.minDistance=Mathf.Max(4.8f,jumpscare.source.minDistance);
 
             sprite.visible = false;
             active = false;
@@ -109,7 +117,10 @@ namespace Hegemony.Port
             if (startState == State.GROUND_RUN) sprite.anim.Play(sprite.anim.Has("run") ? "run" : "idle");
             else if (startState == State.CEILING) sprite.anim.Play("idle");
             else sprite.anim.Play(sprite.anim.Has("jump") ? "jump" : "idle");
+            shockUntil = 0;
             health = 100;
+            corpseGrounded = false;
+            SetIgnorePlayer(PortPlayer.Instance, false);
             hasInitialTarget = false;   // Godot: nişten çıkış yalnız ana koridorun gerisinde
             if (startState == State.GROUND_RUN) AlignOrientation(1f);
         }
@@ -122,26 +133,57 @@ namespace Hegemony.Port
             active = true;
             waitingForSight = true;
             currentState = State.CEILING;
+            shockUntil = 0;
             health = 100;
             sprite.anim.Play("idle");
             giggle.Play();
         }
 
         // ---------------------------------------------------------------- süreç
+        float shockUntil;
+        public void Shock(float seconds)
+        {
+            if (Dead) return;
+            dormant = false;
+            shockUntil = Time.time + seconds;
+            if (PortGame.Instance != null) PortGame.Instance.StartCombat();
+        }
+
         void Update()
         {
             float dt = Time.deltaTime;
+            if (!Dead && Time.time < shockUntil)
+            {
+                if (currentState != State.CEILING && cc.enabled && !cc.isGrounded)
+                {
+                    velocity.y = Mathf.Min(0f, velocity.y) - gravity * dt;
+                    cc.Move(Vector3.up * (velocity.y * dt));
+                }
+                return;
+            }
             bool running = PortGame.Combat;
             sprite.paused = !running && !Dead;
             sprite.Tick(dt);
-            if (running) PhysicsProcess(dt);
+            if (Dead) UpdateCorpseFall(dt);
+            else if (running) PhysicsProcess(dt);
         }
 
         void LateUpdate()
         {
             var cam = PortPlayer.Instance != null ? PortPlayer.Instance.cam : Camera.main;
+            // Shock suspends movement, but the sprite and hitbox still face the camera.
+            if (!Dead && Time.time < shockUntil)
+            {
+                AlignOrientation(currentState == State.CEILING ? 0f :
+                    currentState == State.JUMPING ? Mathf.Clamp01((ceilingY-transform.position.y)/Mathf.Max(.1f,ceilingY-floorY)) : 1f);
+                AdjustSpritePositionToWalls();
+            }
             hb.Sync(cam, Dead);
+            Color tint = sprite.modulate;
+            if (!Dead && Time.time < shockUntil)
+                sprite.modulate = ((int)(Time.time * 20) % 2 == 0) ? new Color(.22f,.72f,2f) : new Color(1f,2f,3f);
             sprite.Render(cam);
+            sprite.modulate = tint;
         }
 
         void CenterJumpFrame()
@@ -158,14 +200,83 @@ namespace Hegemony.Port
             if (cc.isGrounded && velocity.y < 0f) velocity.y = -0.5f;
         }
 
+        void SetIgnorePlayer(PortPlayer player, bool ignore)
+        {
+            if (player == null || player.body == null || cc == null || ignoringPlayer == ignore) return;
+            Physics.IgnoreCollision(cc, player.body, ignore);
+            ignoringPlayer = ignore;
+        }
+
+        float FindFloorY(float maxDist = 30f)
+        {
+            var player = PortPlayer.Instance;
+            var playerCol = player != null ? player.body : null;
+            var origin = transform.position + Vector3.up * 0.25f;
+            var hits = Physics.RaycastAll(origin, Vector3.down, maxDist, PortPlayer.WorldMask, QueryTriggerInteraction.Ignore);
+            float bestDist = float.PositiveInfinity;
+            float bestY = float.NegativeInfinity;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (hits[i].collider == playerCol) continue;
+                if (hits[i].distance < bestDist)
+                {
+                    bestDist = hits[i].distance;
+                    bestY = hits[i].point.y;
+                }
+            }
+            if (bestDist < float.PositiveInfinity)
+                return bestY - cc.center.y + cc.height * 0.5f;
+            return -cc.center.y + cc.height * 0.5f;
+        }
+
+        void UpdateCorpseFall(float dt)
+        {
+            if (corpseGrounded) return;
+            velocity.y = Mathf.Min(0f, velocity.y) - gravity * dt;
+            var pos = transform.position;
+            pos.y += velocity.y * dt;
+            if (pos.y <= corpseFloorY + 0.002f)
+            {
+                pos.y = corpseFloorY;
+                velocity = Vector3.zero;
+                corpseGrounded = true;
+            }
+            transform.position = pos;
+            AdjustSpritePositionToWalls();
+            if (corpseGrounded && hb != null) hb.AlignNow();
+        }
+
+        void PreventStandingOnPlayer(PortPlayer player)
+        {
+            if (player == null || player.body == null) return;
+            float creatureBottom = transform.position.y + cc.center.y - cc.height * 0.5f;
+            float playerCenterY = player.transform.position.y + player.body.center.y;
+            Vector3 flat = transform.position - player.transform.position;
+            flat.y = 0f;
+            float horizDist = flat.magnitude;
+            float minSep = cc.radius + player.body.radius + 0.15f;
+            bool abovePlayer = currentState == State.JUMPING || creatureBottom > playerCenterY - 0.1f;
+
+            if (abovePlayer)
+            {
+                SetIgnorePlayer(player, true);
+                if (horizDist < minSep)
+                {
+                    Vector3 pushDir = horizDist > 0.01f ? flat / horizDist : player.transform.forward;
+                    float horizSpeed = Mathf.Max(runSpeed * 0.7f, new Vector2(velocity.x, velocity.z).magnitude);
+                    velocity.x = pushDir.x * horizSpeed;
+                    velocity.z = pushDir.z * horizSpeed;
+                }
+            }
+            else if (ignoringPlayer && horizDist > minSep + 0.05f)
+            {
+                SetIgnorePlayer(player, false);
+            }
+        }
+
         void PhysicsProcess(float dt)
         {
-            if (Dead)
-            {
-                if (!cc.isGrounded) { velocity.y -= gravity * dt; Move(dt); AdjustSpritePositionToWalls(); }
-                else velocity = Vector3.zero;
-                return;
-            }
+            if (Dead) return;
             if (!active) return;
             CenterJumpFrame();
             var player = PortPlayer.Instance;
@@ -199,11 +310,13 @@ namespace Hegemony.Port
                 return;
             }
 
+            PreventStandingOnPlayer(player);
+
             if (currentState == State.JUMPING)
             {
                 velocity.y -= gravity * dt;
                 Move(dt);
-                float t = Mathf.Clamp01((ceilingY - transform.position.y) / (ceilingY - floorY));
+                float t = Mathf.Clamp01((ceilingY - transform.position.y) / Mathf.Max(0.1f, ceilingY - floorY));
                 AlignOrientation(t);
                 if (cc.isGrounded)
                 {
@@ -276,6 +389,30 @@ namespace Hegemony.Port
             return dir;
         }
 
+        public void WaitAbove(Vector3 perch){
+            SpawnAtPosition(perch,State.CEILING);
+            AlignOrientation(0);
+        }
+        public void DropAtPlayer(PortPlayer player,bool close=false)
+        {
+            ceilingY=transform.position.y;
+            floorY=0;
+            dormant=false;
+            waitingForSight=false;
+            AlignOrientation(0);
+            TriggerJumpscare(player);
+            velocity=Vector3.ClampMagnitude(velocity,7f);
+            velocity.y=Mathf.Min(-3.6f,velocity.y);
+            if(close){
+                const float flight=.64f;
+                var flat=player.transform.position-transform.position;
+                flat.y=0;
+                velocity=flat.normalized*Mathf.Max(0,flat.magnitude-1.14f)/flight;
+                velocity.y=-ceilingY/flight+.5f*gravity*flight;
+                attackCooldown=flight+.34f;
+            }
+        }
+
         void TriggerJumpscare(PortPlayer player)
         {
             jumpscare.Play();
@@ -299,15 +436,15 @@ namespace Hegemony.Port
         // ---------------------------------------------------------------- hasar
         public bool IsHeadshotPoint(Vector3 hit) { return hb != null && hb.IsHead(hit); }
 
-        public void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot)
+        public void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot, int shells = 0)
         {
             if (Dead) return;
             dormant = false;
             if (PortGame.Instance != null) PortGame.Instance.StartCombat();
-            PortFX.BloodSplash(hitPoint);
-            if (weapon == "shotgun") { amount = 100; headshot = false; }
+            if (weapon == "shotgun") headshot = false;
             if (headshot) amount *= 2;
             health -= amount;
+            PortFX.BloodSplash(hitPoint, health <= 0, weapon == "shotgun" ? shells : 0);
             if (health <= 0) Die(weapon);
             else hitSound.Play();
         }
@@ -320,16 +457,35 @@ namespace Hegemony.Port
             {
                 PortGame.FirstKillShown = true;
                 if (PortGame.Instance != null)
-                    PortGame.Instance.ShowMessage("Gizli yerlerdeki düşmanları ara ve öldür!\nKoridordan çıkmak için tüm düşmanları temizle.\n— Tüm koridoru tara! —", 9f);
+                    PortGame.Instance.ShowMessage("MSG_FIND_HIDDEN", 9f);
             }
             var player = PortPlayer.Instance;
-            if (player != null) { player.Heal(20, 5); Physics.IgnoreCollision(cc, player.body, true); }
+            if (player != null) { player.Heal(20, 5); SetIgnorePlayer(player, true); }
             gameObject.layer = PortPlayer.CORPSE_LAYER;
+            corpseFloorY = FindFloorY();
+            corpseGrounded = transform.position.y <= corpseFloorY + 0.002f;
+            if (corpseGrounded)
+            {
+                var pos = transform.position;
+                pos.y = corpseFloorY;
+                transform.position = pos;
+                velocity = Vector3.zero;
+            }
+            else
+            {
+                velocity = new Vector3(0f, Mathf.Min(0f, velocity.y), 0f);
+            }
+            cc.enabled = false;
+            AlignOrientation(1f);
+            var lp = sprite.transform.localPosition;
+            lp.y = 1f;
+            sprite.transform.localPosition = lp;
             sprite.pixelSize = pxDeath;
             deathSound.Play();
             bloodSplashSound.Play();
             sprite.fixedY = true;       // ceset diğer düşmanlar gibi kameraya döner
             if (sprite.anim.Has("death")) sprite.anim.Play("death");
+            if (hb != null) hb.AlignNow();
         }
 
         void AlignOrientation(float t)

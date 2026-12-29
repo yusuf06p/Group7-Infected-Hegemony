@@ -1,0 +1,39 @@
+# Infected Hegemony — English text table (KEY = text, \n = new line)
+# Turkish goes in tr.txt with the same keys. Missing keys fall back to English.
+
+# HUD
+HUD_OZ = ÖZ
+HUD_ARMOR = ARMOR
+HUD_CHARGE = CHARGE
+HUD_OBJECTIVE = OBJECTIVE
+HUD_NEW_OBJECTIVE = NEW OBJECTIVE
+HUD_WEAPON_ACQUIRED = WEAPON ACQUIRED
+HUD_LOG_ADDED = LOG ADDED
+HUD_LEADER_HEADER = LEADER  //  TRANSMISSION
+HUD_LIVE = LIVE
+
+# Weapons
+WPN_PISTOL = PISTOL
+WPN_SHOTGUN = PLASMA SHOTGUN
+WPN_RIFLE = RIFLE
+WPN_LAUNCHER = GRENADE LAUNCHER
+
+# Objectives
+OBJ_CLEAR_CORRIDOR = Clear the corridor.
+OBJ_REACH_BEACON = Reach the Beacon.
+OBJ_REPORT_STATUS = Investigate the area. Report status.
+
+# System messages (test corridor)
+DEBUG_KEYS = F2  SLOW MOTION     F4  COMBAT     F5  PUMP SOUND
+SLOWMO_ON = SLOW MOTION
+SLOWMO_OFF = NORMAL SPEED
+MSG_FIND_HIDDEN = Hunt down the hidden enemies.\nClear every hostile to leave the corridor.
+
+# Demo
+DEMO_LEADER = Authorized code accepted. Tell no one. Reach the Beacon. Get inside.
+
+HUD_RMB = RMB
+HUD_LOCK_FAULT = Lock fault. Find another way.
+HUD_ELECTRIC = ARC
+HUD_RELEASE = RELEASE
+HUD_NEED_TWO = 2 SHELLS

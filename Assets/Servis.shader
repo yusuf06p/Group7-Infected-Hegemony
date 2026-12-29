@@ -11,9 +11,10 @@ SubShader {
  #pragma fragment frag
  #pragma target 3.5
  #include "UnityCG.cginc"
- sampler2D _MainTex;
+ sampler2D _MainTex, _DeckBlood;
+ float _DeckBloodOn;
  float _Kind;
- float4 _FlashPoint;
+ float4 _FlashPoint, _CoilPoint;
  struct InputData {
  float4 vertex:POSITION;float3 normal:NORMAL;float4 color:COLOR;
  float2 uv:TEXCOORD0;float3 local:TEXCOORD1;float3 norm:TEXCOORD2;
@@ -161,6 +162,21 @@ float3 n=abs(norm);
 	}
 
  }else albedo=pow(abs(v.color.rgb),2.2);
+ // Project the persistent corridor mask onto the metal before lighting.
+ if(_DeckBloodOn>.5){
+    bool overhead=v.world.y>2.65 && abs(v.world.x)<1.87;
+    bool ground=v.world.y<.16;
+    float band=ground?416.0:(overhead?256.0:(v.world.x<0?0.0:128.0));
+    float height=(ground||overhead)?v.world.x+2.5:v.world.y;
+    float2 cell=floor(float2(v.world.z,height)*32.);
+    cell.y=clamp(cell.y,0.,(ground||overhead)?159.:127.);
+    float2 uvBlood=(cell+float2(.5,band+.5))/float2(1024.,576.);
+    float wet=tex2Dlod(_DeckBlood,float4(uvBlood,0,0)).r;
+    float detail=clamp(.62+dot(albedo,float3(.85,1.35,.4)),.58,1.6);
+    float3 red=pow(float3(130.,4.,6.)/255.,2.2)*detail;
+    albedo=lerp(albedo,red,wet);
+    glow=lerp(glow,red*(.22+.38*step(.998,wet)),wet);
+ }
  float3 light=float3(.085,.105,.15);
  float3 n=normalize(v.normal);
  [unroll] for(int j=0;j<8;j++){
@@ -168,6 +184,7 @@ float3 n=abs(norm);
  float3 c=(j==2||j==5)?float3(1,.075,.022):float3(.27,.62,1);
  light+=c*3.4*falloff(d,n,6.2);
  }
+ light+=_CoilPoint.w*float3(.055,.58,1)*falloff(_CoilPoint.xyz-v.world,n,5.5);
  light+=_FlashPoint.w*float3(1,.09,.045)*falloff(_FlashPoint.xyz-v.world,n,6.3);
  float3 color=albedo*light+glow;
  float fog=saturate(length(_WorldSpaceCameraPos-v.world)*.013);

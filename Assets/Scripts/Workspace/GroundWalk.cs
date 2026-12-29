@@ -3,7 +3,7 @@ using UnityEngine;
 using System.IO;
 using Hegemony.Port;
 
-public class GroundWalk : MonoBehaviour {
+public partial class GroundWalk : MonoBehaviour {
     public Camera eye,plan;
     public SecurityLobby lobby;
     public Dormitory dorm;
@@ -12,27 +12,571 @@ public class GroundWalk : MonoBehaviour {
     public Transform bridge,seal;
     public Transform[] markers,rooms;
     public PortPlayer player;
+    public bool MapOpen {get;private set;}
+    AudioSource mapSound;
+    float openedAt;
+    public float MapReveal => MapOpen ? Mathf.Clamp01((Time.unscaledTime-openedAt)/.26f) : 1f;
+    void ShowPlan(bool open){
+        MapOpen=open;
+        if(!open){
+            if(mapSound)mapSound.Stop();
+            return;
+        }
+        openedAt=Time.unscaledTime;
+        if(!mapSound){
+            mapSound=gameObject.AddComponent<AudioSource>();
+            mapSound.playOnAwake=false;
+            mapSound.spatialBlend=0;
+            mapSound.volume=.54f;
+            mapSound.clip=Resources.Load<AudioClip>("Port/snd/VisorMapOpen");
+        }
+        if(mapSound.clip)mapSound.Play();
+    }
+    public bool CombatBlocked => page!=Page.Closed || InPod || GuardLog || overhead || MapOpen || testing || player.IsDead ||
+        Cursor.lockState!=CursorLockMode.Locked || (dorm && dorm.reading!=0) || (lobby && lobby.reading);
+    PortGame encounter;
+
     bool overhead,locked,debugR2,testing;
     public bool ShowMarkers=>overhead||debugR2;
     Vector3 closed;
     float pitch;
+    readonly System.Collections.Generic.List<Transform> sockets = new System.Collections.Generic.List<Transform>();
+    RouteArt routeArt;
+    public RouteArt Art => routeArt;
+    public readonly System.Collections.Generic.List<Rect> floorPlan = new System.Collections.Generic.List<Rect>();
+    public bool MapTaken => routeArt && routeArt.MapTaken;
     void Start(){
+        ExpandQuarantine();
+        routeArt=gameObject.AddComponent<RouteArt>();
+        routeArt.Setup(this);
+        foreach(var t in FindObjectsByType<Transform>(FindObjectsSortMode.None)){
+            if(t.name!="Zemin" || t.localScale.y>.35f || t.position.y<-.5f)continue;
+            var scale=t.lossyScale;
+            floorPlan.Add(new Rect(t.position.x-scale.x*.5f,t.position.z-scale.z*.5f,scale.x,scale.z));
+        }
+        foreach (var root in gameObject.scene.GetRootGameObjects())
+            foreach (var child in root.GetComponentsInChildren<Transform>(true))
+                if (child.name == "Priz") sockets.Add(child);
         player.body.height=1.8f;player.body.center=Vector3.zero;
         eye.transform.localPosition=Vector3.up*.77f;
         closed=seal.position;
-        seal.position+=Vector3.up*3.1f;
+        seal.position+=Vector3.up*4.65f;
         Focus(true);
+        SetupCombat();
+        if(System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"--zemin-prova")<0)StartYard();
         if(System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"--zemin-prova")>=0) StartCoroutine(Test());
+    }
+    // Extend south so the office, maintenance doorway and atrium keep their coordinates.
+    void ExpandQuarantine(){
+        var zone=FindAnyObjectByType<DeconZone>();
+        if(!zone)return;
+        var south=Vector3.back*8;
+        foreach(var root in gameObject.scene.GetRootGameObjects()){
+            if(root.name.StartsWith("R00 ") || root.name.StartsWith("R01 ")){
+                root.transform.position+=south;
+                continue;
+            }
+            if(root.name=="R02  Karantina"){
+                foreach(Transform t in root.transform){
+                    t.position=new Vector3(-2,t.name=="Tavan"?6.1f:-.125f,20);
+                    t.localScale=new Vector3(8,t.localScale.y,40);
+                }
+            }
+            if(root.name!="Duvarlar" && root.name!="Donanım")continue;
+            foreach(Transform t in root.transform){
+                var p=t.position;var s=t.localScale;
+                if(p.z<=0 || (p.z==4 && Mathf.Abs(p.x)<=6) || (p.z==8 && p.x<=4)){
+                    t.position+=south;
+                    if(p.z==8 && p.x< -3){
+                        t.position=new Vector3(-5.99f,3,0);
+                        t.localScale=new Vector3(.02f,6,.5f);
+                    }
+                    if(p.z==8 && t.name=="Tavan"){
+                        t.position=new Vector3(-2,5.25f,0);t.localScale=new Vector3(8,1.5f,.5f);
+                    }
+                    continue;
+                }
+                if(p.z==40 && p.x< -8 && s.x>10 && s.y==14){
+                    t.position=new Vector3(-10,7,40);t.localScale=new Vector3(8,14,.5f);
+                }else if(p.z==40 && t.name=="Tavan" && p.x<0){
+                    t.position=new Vector3(-2,9.25f,40);t.localScale=new Vector3(8,9.5f,.5f);
+                }else if(Mathf.Abs(p.x+3.4f)<.01f && p.z==24){
+                    t.position=new Vector3(-6,3,20);t.localScale=new Vector3(.5f,6,40);
+                }else if(p.x==2 && p.z==15 && s.z==14){
+                    t.position=new Vector3(2,3,11);t.localScale=new Vector3(.5f,6,22);
+                }else if(p.x==2 && p.z==32 && s.z==16){
+                    t.position=new Vector3(2,3,32);t.localScale=new Vector3(.5f,6,16);
+                }else if(p.x==2 && p.z==23 && t.name=="Tavan"){
+                    t.position=new Vector3(2,4.5f,23);t.localScale=new Vector3(.5f,3,2);
+                }else if(p.z>=8 && p.z<40 && p.x<2 && p.x>-3.4f){
+                    t.position=new Vector3(-2+(p.x+.7f)*8/5.4f,p.y*1.5f,p.z);
+                    t.localScale=Vector3.Scale(s,new Vector3(8/5.4f,1.5f,1));
+                }
+            }
+        }
+        foreach(var door in doors){
+            if(door.name=="Giriş")door.transform.position+=south;
+            if(door.name=="Mühür" || door.name=="Yeşil"){
+                door.transform.position=new Vector3(-2,2.25f,door.name=="Yeşil"?40:0);
+                door.transform.localScale=new Vector3(8,4.5f,.5f);
+            }
+        }
+        foreach(var r in rooms){
+            if(r.name.StartsWith("R0 ") || r.name.StartsWith("R1 "))r.position+=south;
+            if(r.name.StartsWith("R2 "))r.position=new Vector3(-2,r.position.y,20);
+        }
+        zone.transform.position=new Vector3(-2,0,0);
+        zone.transform.localScale=new Vector3(2,1.5f,1);
+        foreach(Transform part in zone.structure){
+            if(part.name=="Sektör 1" || part.name=="Sektör 2"){
+                var copy=Instantiate(part,zone.structure,false);
+                copy.name=part.name+" • Giriş";
+                copy.localPosition+=south;
+            }else if(part.name=="Module0" || part.name=="Module1" || part.name=="Module2"){
+                // Continuous floor strips span z=8..40 in the source mesh.
+                part.localScale=new Vector3(1,1,1.25f);
+                part.localPosition=Vector3.back*10;
+            }else if(part.name=="Dezenfeksiyon 10" || part==zone.arches[0].transform){
+                part.localPosition+=south;
+            }
+        }
+        Warp(transform.position+south);
+        Physics.SyncTransforms();
+        PortFX.BindSurfaces();
+    }
+    float SealThreshold=>entry?-1.65f:4;
+    enum Stage { Approach, Sealed, Blackout, Warning, Leap, Contact, Listen, Vision, Return, Wave, Breach, Lobby, Dorm, Archive, Service, Office, Card, Hall }
+    Stage phase;
+    float elapsed, radarLeft, radarAge, dormDelay=-1, breachTime=-1;
+    bool atArchive,entryPassed,secondPing, guardPosted, cardTaken, powerRestored;
+    public bool NightVision {get;private set;}
+    public bool Blackout => phase>=Stage.Blackout && phase<Stage.Hall;
+    public bool CardTaken => cardTaken;
+    public bool RadarActive => radarLeft>0;
+    public bool ManyContacts => secondPing;
+    public float RadarClock => radarAge;
+    public bool PowerRestored => powerRestored;
+    Transform maintenance,greenGate;
+    AudioClip ventBreak,steelHit, scrape, ping, outage,nightOn,nightOff;
+    AudioSource radarTone;
+    int passedVents,ambushIndex;
+    float nextAmbush,launchAt=-1;
+    bool doorStruck;
+    public float CorridorDim => phase==Stage.Sealed ? .31f*Mathf.SmoothStep(0,1,(elapsed-1.55f)/2.6f) : 0;
+    public float RadarReveal => Mathf.SmoothStep(0,1,Mathf.Min(radarAge/.43f,radarLeft/.32f));
+    public bool WaitForVision => phase==Stage.Vision;
+    public bool VisionPrompt => WaitForVision && elapsed>.95f;
+    public float RadarPeriod => secondPing?.72f:1.65f;
+    public float SpeedLimit {
+        get {
+            if(phase==Stage.Approach && transform.position.z>-8)return 3.15f;
+            if(phase==Stage.Sealed)return Mathf.Lerp(2.05f,3.15f,Mathf.SmoothStep(0,1,(elapsed-3.4f)/2));
+            if(phase==Stage.Blackout || phase==Stage.Warning)return 3.15f;
+            return float.PositiveInfinity;
+        }
+    }
+    void ToggleVision(){
+        NightVision=!NightVision;
+        Cue(NightVision?nightOn:nightOff,transform.position,.65f);
+    }
+    readonly System.Collections.Generic.List<PortCreature> hostiles=new System.Collections.Generic.List<PortCreature>();
+    // Each ceiling duct has one warning on entry and its own shadow on the way back.
+    void DuctSound(int index,bool returning){
+        float z=routeArt.ventCenters[index];
+        float side=(index%2==0?1:-1)*(returning?-1:1);
+        float x=Mathf.Clamp(transform.position.x,-4.2f,.2f);
+        Cue(scrape,new Vector3(x,4.23f,z),.72f);
+        Cue(steelHit,new Vector3(-2+side*2.92f,3.6f,z),.55f,.32f);
+        Cue(rattles[index%2],new Vector3(-2-side*2.8f,3.8f,z),.56f,.74f);
+    }
+    void ReturnAmbush(float z){
+        int index=routeArt.ventCenters.Length-1-ambushIndex;
+        if(index<0)return;
+        float vent=routeArt.ventCenters[index];
+        if(launchAt<0){
+            if(elapsed<nextAmbush || z>vent+(index==0?3.6f:7.5f))return;
+            routeArt.Shadow(index,index%2==0?-1:1);
+            DuctSound(index,true);
+            if(index==4 || index==2){
+                float wall=index==4?28.6f:18.6f;
+                routeArt.BreakVent(wall);
+                Cue(ventBreak,new Vector3(-4.55f,2.7f,wall),.95f);
+            }
+            launchAt=elapsed+((index==4 || index==2)?.72f:1.1f);
+            return;
+        }
+        if(elapsed<launchAt)return;
+        if(index==4 || index==2){
+            float wall=index==4?28.6f:18.6f;
+            SpawnVisitor(-4.08f,2.14f,wall);
+            Cue(steelHit,new Vector3(-3,.1f,wall),.47f);
+        }else{
+            SpawnVisitor(index==1?-3.55f:.15f,3.85f,vent+.68f);
+        }
+        ambushIndex++;launchAt=-1;nextAmbush=elapsed+1.42f;
+    }
+    AudioSource pressure;
+    readonly AudioClip[] rattles=new AudioClip[3];
+    AudioClip strike;
+    float nextRattle;
+    int rattleIndex;
+    Vector3 perch;
+    bool ambushReady;
+    AudioSource Loop(string file){
+        var track=gameObject.AddComponent<AudioSource>();
+        track.clip=Resources.Load<AudioClip>("Port/snd/"+file);
+        track.playOnAwake=false;track.loop=true;track.volume=0;
+        track.spatialBlend=0;
+        return track;
+    }
+    void ScoreSetup(){
+        pressure=Loop("QPressure");
+        strike=Resources.Load<AudioClip>("Port/snd/QStrike");
+        for(int i=0;i<3;i++)rattles[i]=Resources.Load<AudioClip>("Port/snd/QRattle"+i);
+    }
+    void LateUpdate(){
+        SyncPodAudio();
+        if(!pressure)return;
+        bool muted=player.IsDead || CombatBlocked;
+        float tension=0;
+        if(phase==Stage.Sealed){
+            float progress=Mathf.InverseLerp(SealThreshold,34,transform.position.z);
+            pressure.pitch=Mathf.Lerp(.95f,1.042f,progress);
+            tension=Mathf.Lerp(.105f,.235f,progress)*Mathf.SmoothStep(0,1,(elapsed-1.55f)/2.6f);
+        }
+        if(phase==Stage.Blackout || phase==Stage.Warning || (phase==Stage.Leap && elapsed<.26f))tension=.235f;
+        Mix(pressure,muted?0:tension,phase==Stage.Leap?1.4f:.23f);
+    }
+    static void Mix(AudioSource track,float target,float speed){
+        if(target>0 && !track.isPlaying)track.Play();
+        track.volume=Mathf.MoveTowards(track.volume,target,speed*Time.unscaledDeltaTime);
+        if(track.volume<=0 && track.isPlaying)track.Stop();
+    }
+    void Behind(float distance,float lateral,float volume){
+        var head=eye.transform;
+        Vector3 location=head.position-transform.forward*distance+transform.right*lateral+Vector3.up*(distance*.28f);
+        var sound=new GameObject("Kanal / adım").AddComponent<AudioSource>();
+        sound.transform.position=location;
+        sound.clip=rattles[distance<.5f?2:rattleIndex++%2];
+        sound.spatialBlend=1;sound.minDistance=1.5f;sound.maxDistance=19;
+        sound.rolloffMode=AudioRolloffMode.Linear;sound.dopplerLevel=0;
+        sound.volume=volume;
+        sound.pitch=Mathf.Lerp(.82f,1.04f,Mathf.InverseLerp(9,0,distance));
+        sound.Play();Destroy(sound.gameObject,1.65f);
+    }
+    Vector3 AmbushPoint(Vector3 pos){
+        float z=pos.z<6?pos.z+5.1f:pos.z-5.1f;
+        return new Vector3(Mathf.Lerp(pos.x,-2,.48f),3.92f,routeArt.ClearVent(z));
+    }
+    void SignalAmbush(){
+        ambushReady=true;
+        var pos=transform.position;
+        perch=AmbushPoint(pos);
+        Behind(.33f,.105f,.98f);
+        Cue(steelHit,perch,.48f);
+    }
+    void TurnView(float dx,float dy){
+        float gain=1.72f*sensitivity/100f;
+        transform.Rotate(0,dx*gain,0);
+        pitch=Mathf.Clamp(pitch-dy*gain,-85,85);
+    }
+    void SetupCombat(){
+        ScoreSetup();
+        encounter=gameObject.AddComponent<PortGame>();
+        encounter.ground=this;
+        PortGame.FirstKillShown=true;
+        PortGame.CorridorCenterX=-2f;
+        PortGame.CorridorHalfWidth=4f;
+        PortGame.CorridorMinZ=.3f;
+        PortGame.CorridorMaxZ=39.7f;
+        foreach(var d in doors){
+            if(d.name=="Bakım")maintenance=d.transform;
+            if(d.name=="Yeşil")greenGate=d.transform;
+        }
+        player.owned[3]=false;
+        player.ammo[3]=0;
+        player.ChangeState(PortPlayer.State.SHOTGUN);
+        eye.gameObject.AddComponent<VisorNight>().walk=this;
+        ventBreak=Resources.Load<AudioClip>("Port/snd/QBreak");
+        steelHit=Resources.Load<AudioClip>("Port/snd/DuctImpact");
+        scrape=Resources.Load<AudioClip>("Port/snd/DuctFlex");
+        ping=Resources.Load<AudioClip>("Port/snd/DataScan");
+        outage=Resources.Load<AudioClip>("Port/snd/GridCollapse");
+        nightOn=Resources.Load<AudioClip>("Port/snd/NightEngage");
+        nightOff=Resources.Load<AudioClip>("Port/snd/NightRelease");
+        radarTone=gameObject.AddComponent<AudioSource>();
+        radarTone.playOnAwake=false;radarTone.spatialBlend=0;
+        radarTone.clip=Resources.Load<AudioClip>("Port/snd/player_Beep");
+        radarTone.volume=.52f;
+        Goal(Stage.Approach,"Tesise gir");
+    }
+    void Goal(Stage next,string title){
+        phase=next;elapsed=0;
+        HelmetHud.SetObjectiveSilent(title);
+    }
+    void Cue(AudioClip clip,Vector3 at,float gain=.8f,float delay=0){
+        if(!clip)return;
+        var a=new GameObject(clip.name).AddComponent<AudioSource>();
+        a.transform.position=at;a.clip=clip;a.volume=gain;
+        a.spatialBlend=(clip==sendSignal || clip==receiveSignal || clip==strike || clip==ping || clip==nightOn || clip==nightOff || clip==outage)?0:.9f;a.minDistance=4;a.maxDistance=20;
+        a.rolloffMode=AudioRolloffMode.Linear;a.dopplerLevel=0;
+        a.PlayDelayed(delay);Destroy(a.gameObject,delay+clip.length+.2f);
+    }
+    void Radar(bool many){
+        radarLeft=many?7.1f:4.95f;radarAge=0;secondPing=many;
+        radarTone.Play();
+    }
+    void SpawnVisitor(float x,float y,float z,bool leap=true){
+        var pos=new Vector3(x,y,z);
+        var go=new GameObject("Pusu");
+        go.transform.position=pos;
+        var c=go.AddComponent<PortCreature>();
+        c.spawnOnStart=false;
+        c.SpawnAtPosition(pos);
+        if(leap)c.DropAtPlayer(player);
+        hostiles.Add(c);
+    }
+    void PostArchiveGuards(){
+        var cap=PortData.Root.soldier.cap;
+        float floor=-cap.y+cap.height*.5f;
+        // One clear sightline along the main aisle and two flanking shelf aisles.
+        foreach(var point in new[]{new Vector3(26.6f,floor,10),new Vector3(21.5f,floor,7.55f),new Vector3(24.5f,floor,12.55f)}){
+            var guard=new GameObject("Arşiv nöbetçisi");
+            guard.transform.position=point;
+            guard.AddComponent<PortSoldier>();
+        }
+    }
+    void PostGuard(){
+        guardPosted=true;
+        var cap=PortData.Root.soldier.cap;
+        var go=new GameObject("Servis nöbetçisi");
+        go.transform.position=new Vector3(25.35f,-cap.y+cap.height*.5f,25);
+        go.AddComponent<PortSoldier>();
+    }
+    void RestorePower(){
+        powerRestored=true;
+        if(phase<Stage.Service)Goal(Stage.Service,"Servis yolundan amirliğe gir");
+        Cue(ping,transform.position,.6f);
+        HelmetHud.Notice("Güç bağlantısı kuruldu");
+        if(!guardPosted)PostGuard();
+    }
+    void SkipCorridor(){
+        if(phase>=Stage.Lobby)return;
+        foreach(var c in hostiles)if(c)Destroy(c.gameObject);
+        hostiles.Clear();
+        locked=true;seal.position=closed;
+        maintenance.gameObject.SetActive(false);
+        encounter.StartCombat();
+        NightVision=false;radarLeft=0;radarTone.Stop();
+        Goal(Stage.Lobby,"Amirliğe ulaş ve Seviye 1 kartını bul");
+    }
+    void TickOpening(Vector3 pos){
+        float dt=Time.deltaTime,prev=elapsed;
+        elapsed+=dt;
+        if(phase>=Stage.Return && Input.GetKeyDown(KeyCode.N))ToggleVision();
+        if(radarLeft>0){
+            radarLeft-=dt;
+            if(radarLeft<=0)radarTone.Stop();
+            float period=RadarPeriod;
+            if(radarLeft>0 && Mathf.FloorToInt(radarAge/period)!=Mathf.FloorToInt((radarAge+dt)/period))radarTone.Play();
+            radarAge+=dt;
+        }
+        if(breachTime>=0 && breachTime<1){
+            breachTime+=dt;
+            routeArt.BreakPanels(Mathf.Clamp01(breachTime));
+        }
+        if(phase==Stage.Approach && pos.z>-8 && pos.z<=SealThreshold && !entryPassed){
+            entryPassed=true;
+            HelmetHud.SetObjectiveSilent("Karantina koridoruna gir");
+        }
+        if(phase==Stage.Approach && pos.z>SealThreshold){
+            locked=true;seal.position=closed;
+            encounter.StartCombat();
+            Cue(steelHit,closed,.7f);
+            Goal(Stage.Sealed,"Ana hal kapısına ilerle");
+            nextRattle=2.75f;
+            return;
+        }
+        if(phase==Stage.Sealed){
+            if(prev<.92f && elapsed>=.92f)Radar(false);
+            if(elapsed>=1.55f && passedVents<routeArt.ventCenters.Length &&
+               (passedVents==0 || pos.z>=routeArt.ventCenters[passedVents]-.7f)){
+                DuctSound(passedVents++,false);
+            }
+            if(elapsed>=nextRattle){
+                float k=Mathf.InverseLerp(SealThreshold,34,pos.z);
+                Behind(Mathf.Lerp(9,3.8f,k),rattleIndex%2==0?-1.6f:1.4f,.29f+.33f*k);
+                nextRattle=elapsed+Mathf.Lerp(2.35f,1.05f,k);
+            }
+            if(pos.z>=33.8f){
+                radarLeft=0;
+                radarTone.Stop();
+                Goal(Stage.Blackout,"");
+                Cue(outage,pos,.87f);
+                HelmetHud.Hit(.13f);
+            }
+        }else if(phase==Stage.Blackout && elapsed>=.8f){
+            Goal(Stage.Warning,"Seviye 1 giriş kartını bul");
+            HelmetHud.Notice("Ana hal kilitli   /   Seviye 1",2.1f);
+        }else if(phase==Stage.Warning){
+            if(prev<.38f && elapsed>=.38f)Behind(5.4f,-1,.52f);
+            if(prev<1.22f && elapsed>=1.22f)Behind(2.5f,.8f,.68f);
+            if(prev<1.85f && elapsed>=1.85f)Behind(.96f,.29f,.83f);
+            if(!ambushReady && elapsed>=2.5f)SignalAmbush();
+            if(ambushReady){
+                var sight=perch-eye.transform.position;
+                if(sight.magnitude>9 || Mathf.Abs(sight.z)<1.8f){
+                    perch=AmbushPoint(pos);
+                    sight=perch-eye.transform.position;
+                }
+                if(Vector3.Dot(eye.transform.forward,sight.normalized)>.63f){
+                    var go=new GameObject("Tavan pususu");
+                    go.transform.position=perch;
+                    var c=go.AddComponent<PortCreature>();
+                    c.spawnOnStart=false;
+                    c.WaitAbove(perch);
+                    hostiles.Add(c);
+                    Goal(Stage.Leap,"");
+                }
+            }
+        }else if(phase==Stage.Leap){
+            if(prev<.26f && elapsed>=.26f){
+                var creature=hostiles[0];
+                if(creature && !creature.IsCorpse){
+                    creature.DropAtPlayer(player,true);
+                    Cue(strike,pos,.64f);
+                }
+            }
+            if(elapsed>=.94f){
+                if(hostiles[0] && !hostiles[0].IsCorpse)Cue(steelHit,hostiles[0].transform.position,.37f);
+                Goal(Stage.Contact,"");
+            }
+        }else if(phase==Stage.Contact){
+            if(!hostiles.Exists(c=>c && !c.IsCorpse))Goal(Stage.Listen,"");
+        }else if(phase==Stage.Listen){
+            if(elapsed>1.75f){
+                Cue(scrape,new Vector3(-3,4.8f,pos.z-4),.79f);
+                Radar(true);
+                Goal(Stage.Vision,"");
+            }
+        }else if(phase==Stage.Vision){
+            if(Input.GetKeyDown(KeyCode.N)){
+                ToggleVision();
+                radarLeft=Mathf.Max(radarLeft,5.6f);
+                Goal(Stage.Return,"Başka bir çıkış bul  /  Seviye 1 kartını ara");
+            }
+        }else if(phase==Stage.Return){
+            if(elapsed>.75f){
+                Goal(Stage.Wave,"Giriş hattını kontrol et");
+            }
+        }else if(phase==Stage.Wave){
+            ReturnAmbush(pos.z);
+            if(ambushIndex==routeArt.ventCenters.Length && !hostiles.Exists(c=>c && !c.IsCorpse)){
+                Goal(Stage.Breach,"Bakım kapısındaki sesi araştır");
+                Cue(scrape,maintenance.position);
+                Cue(steelHit,maintenance.position,.94f,.54f);
+            }
+        }else if(phase==Stage.Breach){
+            Vector3 toDoor=maintenance.position-eye.transform.position;
+            if(!doorStruck && toDoor.magnitude<9.5f &&
+               (Vector3.Dot(eye.transform.forward,toDoor.normalized)>.55f || toDoor.magnitude<5 || elapsed>6)){
+                doorStruck=true;elapsed=0;
+                Cue(steelHit,maintenance.position,.88f);
+                Cue(ventBreak,maintenance.position,.95f,.77f);
+            }
+            if(!doorStruck || elapsed<1.1f)return;
+            Cue(steelHit,maintenance.position,1);
+            maintenance.gameObject.SetActive(false);
+            breachTime=0;
+            routeArt.BreakPanels(0);
+            SpawnVisitor(2.95f,.12f,23,false);
+            Goal(Stage.Lobby,"Güvenlikten Seviye 1 kartına ulaş");
+            HelmetHud.Notice("Açılan yoldan ilerle",3.2f);
+        }else if(phase==Stage.Lobby && pos.x>3.3f){
+            radarLeft=0;
+            Goal(Stage.Dorm,"Amirliğin girişini kontrol et");
+        }
+        if(phase>=Stage.Dorm && phase<Stage.Office){
+            if(phase==Stage.Dorm && pos.z<16.3f && pos.x>4)
+                Goal(Stage.Archive,"Koğuştan arşive geç");
+            if(dorm && dorm.triggered && dormDelay<0)dormDelay=0;
+            if(dormDelay>=0 && dormDelay<3.3f){
+                float start=dormDelay;dormDelay+=dt;
+                if(start<2.17f && dormDelay>=2.17f){
+                    Cue(steelHit,new Vector3(10.6f,3,10));
+                    SpawnVisitor(10.6f,2.07f,10);
+                }
+                if(start<3.26f && dormDelay>=3.26f)SpawnVisitor(14.1f,2.04f,9.8f);
+            }
+            if(phase==Stage.Archive && pos.x>18 && pos.z<16 && !powerRestored && !atArchive){
+                atArchive=true;
+                PostArchiveGuards();
+                HelmetHud.SetObjectiveSilent("Tabancayla güç kapısının prizini çalıştır");
+            }
+            if(phase==Stage.Service && pos.x<23.8f && pos.z<28 && pos.z>18)
+                Goal(Stage.Office,"Masadan Seviye 1 kartını al");
+        }
+        if(phase>=Stage.Office && !player.Owns(3) && OnWeapon(routeArt.RiflePickup)){
+            player.GiveWeapon(PortPlayer.State.RIFLE,150);
+            routeArt.TakeRifle();
+        }
+        if(phase==Stage.Card && pos.z>40.4f){
+            Goal(Stage.Hall,"Ana hale gir");
+        }
+    }
+    bool ByCard => !cardTaken && phase==Stage.Office && Vector3.Distance(transform.position,new Vector3(18,1,24))<2.25f;
+    bool OnWeapon(Transform pickup){
+        if(!pickup || !pickup.gameObject.activeInHierarchy)return false;
+        Vector3 delta=pickup.position-transform.position;
+        return Mathf.Abs(delta.y)<1.4f && delta.x*delta.x+delta.z*delta.z<1.12f*1.12f;
+    }
+    string GateHint(Transform door){
+        if(ByCard)return "[ E ]   Seviye 1 kartını al";
+        if(!door)return null;
+        if(door==greenGate)return cardTaken?"[ E ]   Ana hal kapısını aç":"Seviye 1 kartı gerekli";
+        if(door==maintenance)return "Bakım geçidi kilitli";
+        if(door==seal)return "Karantina mührü etkin";
+        if(door.name=="Güç")return "[ 1 ]   Tabancayı seç ve sağ tuşla prize elektrik ver";
+        if(lobby && door==lobby.office && transform.position.x>14)return "[ E ]   Güvenliğe geçişi aç";
+        return null;
+    }
+    bool OpeningUse(Transform door){
+        if(ByCard){
+            cardTaken=true;routeArt.TakeCard();
+            Cue(ping,transform.position);
+            HelmetHud.Notice("ERİŞİM   /   SEVİYE 1   YEŞİL");
+            Goal(Stage.Card,"Güvenlikten yeşil kapıya dön");
+            return true;
+        }
+        if(!door)return false;
+        if(door==greenGate){
+            if(!cardTaken){HelmetHud.Notice("Seviye 1 kartı gerekli");return true;}
+            greenGate.gameObject.SetActive(false);
+            Cue(steelHit,door.position,.52f);
+            HelmetHud.Notice("Erişim onaylandı");
+            return true;
+        }
+        if(door==maintenance || door==seal || door.name=="Güç")return true;
+        if(lobby && door==lobby.office && transform.position.x>14){
+            door.gameObject.SetActive(false);
+            HelmetHud.Notice("Güvenlik geçidi açıldı");
+            return true;
+        }
+        if(lobby && door==lobby.office && transform.position.x<14 && !cardTaken)
+            HelmetHud.SetObjectiveSilent("Başka bir yol bul  /  Koğuşa geç");
+        return false;
     }
     void Focus(bool state){
         Cursor.lockState=state?CursorLockMode.Locked:CursorLockMode.None;
         Cursor.visible=!state;
     }
     void Map(bool state){
+        ShowPlan(false);
         overhead=state;
         foreach(var r in roofs) r.enabled=!state;
         eye.enabled=!state;plan.enabled=state;
-        plan.orthographicSize=Mathf.Max(68,45/plan.aspect);
+        plan.transform.position=new Vector3(4,100,38);
+        plan.orthographicSize=Mathf.Max(75,46/plan.aspect);
     }
     Transform Near(){
         Vector3 pos=transform.position;
@@ -43,8 +587,35 @@ public class GroundWalk : MonoBehaviour {
         if(bridge.position.y>1 && Vector3.Distance(pos,new Vector3(23,1,68))<2.6f)return bridge;
         return null;
     }
+    Transform TargetSocket(){
+        foreach(var socket in sockets){
+            if(powerRestored && socket.position.z<40)continue;
+            Vector3 delta=socket.position-eye.transform.position;
+            float forward=Vector3.Dot(delta,eye.transform.forward);
+            if(forward<=0 || delta.magnitude>3.5f || (delta-forward*eye.transform.forward).magnitude>.42f)continue;
+            if(!Physics.Raycast(eye.transform.position,delta.normalized,out var hit,delta.magnitude,PortPlayer.WorldMask,QueryTriggerInteraction.Ignore) || hit.transform==socket)
+                return socket;
+        }
+        return null;
+    }
+    public void PowerSocket(ref Vector3 target){
+        if(YardElectric(ref target))return;
+        var socket=TargetSocket();
+        if(!socket)return;
+        target=socket.position;
+        // R6, R11 and R14 are ordered along the blockout's Z axis.
+        if(target.z>40 && target.z<90){
+            bridge.position=new Vector3(bridge.position.x,-.11f,bridge.position.z);
+            return;
+        }
+        if(target.z<40 && !powerRestored)RestorePower();
+        string gate=target.z<40?"Güç":"Kepenk";
+        foreach(var door in doors)if(door.name==gate)door.gameObject.SetActive(false);
+    }
     void Interact(){
+        if(routeArt && routeArt.UsePanel())return;
         var obj=Near();
+        if(OpeningUse(obj))return;
         if(dorm && dorm.Use())return;
         if(lobby && lobby.Use(obj))return;
         if(obj==bridge)bridge.position=new Vector3(bridge.position.x,-.11f,bridge.position.z);
@@ -54,7 +625,7 @@ public class GroundWalk : MonoBehaviour {
         player.body.enabled=false; transform.position=p;player.body.enabled=true;player.velocity=Vector3.zero;
     }
     void LobbyStart(){
-        Map(false);Focus(true);
+        SkipYard(false);Map(false);Focus(true);SkipCorridor();
         foreach(var d in doors)if(d.name=="Bakım")d.gameObject.SetActive(false);
         Warp(new Vector3(3.28f,1,23));
         transform.rotation=Quaternion.Euler(0,74.6f,0);pitch=1;
@@ -67,7 +638,10 @@ public class GroundWalk : MonoBehaviour {
         pitch=4;eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
     }
     void Update(){
-        if(testing)return;
+        if(page!=Page.Closed){MenuInput();return;}
+        if(testing || player.IsDead)return;
+        if(overhead || Cursor.lockState!=CursorLockMode.Locked || (dorm && dorm.reading!=0) || (lobby && lobby.reading))
+            player.CancelWindup();
         if(dorm && dorm.reading!=0){
             if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape))dorm.Use();
             return;
@@ -78,25 +652,73 @@ public class GroundWalk : MonoBehaviour {
         }
         if(dorm && Input.GetKeyDown(KeyCode.F9)){DormStart();return;}
         if(lobby && Input.GetKeyDown(KeyCode.F8)){LobbyStart();return;}
+        if(Input.GetKeyDown(KeyCode.F10) && outside!=Outside.Done){SkipYard(true);return;}
+        if(GuardLog){
+            if(Input.GetKeyDown(KeyCode.E)||Input.GetKeyDown(KeyCode.Escape)){
+                GuardLog=false;
+                To(Outside.Turrets,"Kulenin karşısındaki taret hattını incele");
+            }
+            return;
+        }
         if(Input.GetKeyDown(KeyCode.F3))debugR2=!debugR2;
-        if(Input.GetKeyDown(KeyCode.Escape))Focus(false);
-        if(Input.GetMouseButtonDown(0))Focus(true);
-        if(Input.GetKeyDown(KeyCode.Tab))Map(!overhead);
+        if(!InPod && !LeavingPod && (outside==Outside.Done || Input.GetKey(KeyCode.LeftShift) || overhead) && Input.GetKeyDown(KeyCode.Tab)){
+            if(overhead || !HelmetHud.Active || Input.GetKey(KeyCode.LeftShift))Map(!overhead);
+            else ShowPlan(!MapOpen);
+            player.CancelWindup();
+            return;
+        }
+        if(MapOpen){
+            if(Input.GetKeyDown(KeyCode.Escape))ShowPlan(false);
+            return;
+        }
+        if(Input.GetKeyDown(KeyCode.Escape)){OpenMenu(false);return;}
+        if(Input.GetMouseButtonDown(0) && Cursor.lockState!=CursorLockMode.Locked){Focus(true);return;}
+
         if(overhead||Cursor.lockState!=CursorLockMode.Locked)return;
-        transform.Rotate(0,Input.GetAxisRaw("Mouse X")*1.72f,0);
-        pitch=Mathf.Clamp(pitch-Input.GetAxisRaw("Mouse Y")*1.72f,-85,85);
+        if(Starting){TickYard();return;}
+        TurnView(Input.GetAxisRaw("Mouse X"),Input.GetAxisRaw("Mouse Y"));
         eye.transform.localRotation=Quaternion.Euler(pitch,0,0);
-        player.HandleMovement(Time.deltaTime);
+        if(InPod){TickYard();return;}
+        if(LeavingPod){
+            player.HandleMovement(Time.deltaTime,3.15f);
+            TickYard();
+            return;
+        }
+        player.TickCombat(this);
+        if(outside!=Outside.Done){
+            if(transform.position.y< -5)Warp(new Vector3(-4,-1,-67));
+            TickYard();return;
+        }
         var p=transform.position;
-        if(p.y<-.65f)Warp(p.x>16?new Vector3(25,1,67):new Vector3(0,1,49));
-        if(!locked && p.z>12){locked=true;seal.position=closed;}
+        if(p.z< -32 && p.y< -5)Warp(new Vector3(-4,-1,-67));
+        else if(p.z>=-32 && p.y<-.65f)Warp(p.x>16?new Vector3(25,1,67):new Vector3(0,1,49));
+        TickOpening(p);
         if(Input.GetKeyDown(KeyCode.E))Interact();
     }
+    public string VisorHint(){
+        if(overhead || WaitForVision)return null;
+        if(outside!=Outside.Done)return YardHint();
+        if(routeArt && routeArt.AtPanel)return MapTaken?"[ TAB ]   Zemin kat planı":"[ E ]   Kat planını vizöre aktar";
+        if(player.currentState==PortPlayer.State.PISTOL && TargetSocket())
+            return Loc.T("HUD_RMB")+"  /  "+Loc.T("HUD_ELECTRIC");
+        int id=dorm?dorm.Near():0;
+        if(id==1 && !ByCard)return "[ E ]   Amirin defteri";
+        if(id==2)return "[ E ]   Gönderilmemiş mektup";
+        if(id==7)return "[ E ]   NÖRA sağlık bildirimi";
+        var near=Near();
+        string gate=GateHint(near);if(gate!=null)return gate;
+        string hint=lobby?lobby.Hint(near):null;
+        if(hint==null && near)hint="[ E ]   "+near.name+" aç";
+        return hint;
+    }
     void OnGUI(){
+        if(page!=Page.Closed){DrawMenu();return;}
         if(dorm && dorm.reading!=0)return;
-        GUI.Box(new Rect(12,10,431,29),overhead?"KUZEY ↑     TAB   Geri     R   Baştan":"TAB  Plan     E  Etkileşim     F8  Lobi    F9  Koğuş    R  Baştan");
+        if(overhead || StudioRoute.ShowHelp) GUI.Box(new Rect(12,10,431,29),overhead?"KUZEY ↑     TAB   Geri":"TAB  Plan     E  Etkileşim     F8  Lobi    F9  Koğuş");
         if(lobby && lobby.reading)return;
-        if(!overhead){
+        if(!overhead)player.DrawCombat();
+        if(MapOpen)return;
+        if(!overhead && !HelmetHud.Active){
             var near=Near();
             string hint=lobby?lobby.Hint(near):null;
             if(hint==null && near)hint="[ E ]   "+near.name+" aç";
@@ -105,6 +727,7 @@ public class GroundWalk : MonoBehaviour {
         var style=new GUIStyle(GUI.skin.box){alignment=TextAnchor.MiddleCenter,fontSize=overhead?Mathf.Clamp(Screen.height/70,10,17):14};
         var camera=overhead?plan:eye;
         foreach(var t in overhead?rooms:markers){
+            if(!ShowMarkers && t.position.x>14 && t.position.x<28 && t.position.z<33)continue;
             if(!ShowMarkers && dorm && dorm.IsMark(t))continue;
             if(!ShowMarkers && lobby && t==lobby.spawn.transform)continue;
             if(!ShowMarkers && Mathf.Abs(t.position.x)<1.8f && t.position.z>8 && t.position.z<40)continue;
@@ -127,12 +750,12 @@ public class GroundWalk : MonoBehaviour {
         yield return new WaitForSeconds(.4f);
         ReviewShot.Save(eye,"Meydan");
         Map(true);ReviewShot.Save(plan,"Plan"); Map(false);
-        Warp(new Vector3(0,1,-1));Physics.SyncTransforms();
+        Warp(new Vector3(0,1,-41));Physics.SyncTransforms();
         var gate=Near();Interact();
         bool ok=gate && !gate.gameObject.activeSelf;
-        Warp(new Vector3(0,1,8.34f));yield return new WaitForSeconds(.62f);
+        Warp(new Vector3(0,1,-31.66f));yield return new WaitForSeconds(.62f);
         ReviewShot.Save(eye,"R2-Sis");
-        Warp(new Vector3(0,1,11.3f));yield return new WaitForSeconds(.1f);
+        Warp(new Vector3(0,1,-28.7f));yield return new WaitForSeconds(.1f);
         ReviewShot.Save(eye,"R2-Giris");
         Warp(new Vector3(0,1,14));yield return new WaitForSeconds(1.7f);
         eye.transform.localRotation=Quaternion.Euler(-14,12,0);

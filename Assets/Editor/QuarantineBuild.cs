@@ -258,11 +258,6 @@ public static class QuarantineBuild {
             if(j==0)Box(1.675f,3.47f,23,.17f,.92f,2,edge);
             Box(1.562f,3.21f+j*.22f,23,.11f,.14f,1.93f,steel);
         }
-        Box(.73f,.56f,24,1.69f,1.04f,.59f,edge);
-        for(int s=-1;s<=1;s+=2){
-            Box(.73f,.77f,24+.305f*s,1.59f,.255f,.034f,brass,200);
-            Box(.73f,.46f,24+.31f*s,1.52f,.22f,.04f,black);
-        }
         Finish("Eşikler ve barikat");
         foreach(var r in GameObject.Find("Donanım").GetComponentsInChildren<MeshRenderer>()){
             var p=r.transform.position;

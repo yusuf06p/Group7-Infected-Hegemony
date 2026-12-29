@@ -45,7 +45,6 @@ public class CorridorTrial:MonoBehaviour {
     void Update(){
         red-=Time.deltaTime;
         if(test)return;
-        if(Input.GetKeyDown(KeyCode.R)){SceneManager.LoadScene(0);return;}
         if(Input.GetKeyDown(KeyCode.Escape)){Cursor.lockState=CursorLockMode.None;return;}
         if(Hp<=0)return;
         if(Cursor.lockState!=CursorLockMode.Locked){
@@ -77,7 +76,7 @@ public class CorridorTrial:MonoBehaviour {
         Label(22,Screen.height-45,$"CAN  {Hp}     /     {kills}  ·  2");
         style.alignment=TextAnchor.MiddleCenter;
         Label(0,Screen.height*.5f-24,"+");
-        if(Hp<=0||kills==2)Label(0,20,(Hp<=0?"SİNYAL KESİLDİ":"KORİDOR TEMİZ")+"     [R] TEKRAR");
+        if(Hp<=0||kills==2)Label(0,20,(Hp<=0?"SİNYAL KESİLDİ":"KORİDOR TEMİZ"));
         else if(!test&&Cursor.lockState!=CursorLockMode.Locked)Label(0,20,"DEVAM İÇİN TIKLA");
     }
     IEnumerator Photo(string name){

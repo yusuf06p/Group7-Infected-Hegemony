@@ -1,4 +1,4 @@
-// kit/combat_test.gd + kit/plasma/trial.gd karşılığı: deneme sahnesi denetleyicisi.
+﻿// kit/combat_test.gd + kit/plasma/trial.gd karşılığı: deneme sahnesi denetleyicisi.
 // Mesajlar (show_message / show_alert), F2 yavaş çekim, F4 çatışma, F5 pompa sesi.
 // Godot denemesindeki gibi düşmanlar başta bekler; F4 (ya da ilk atış) çatışmayı başlatır.
 using System.Collections.Generic;
@@ -12,8 +12,9 @@ namespace Hegemony.Port
         public static bool FirstKillShown;
         // Deneme koridorunun sınırları (Codex'in Unity koridoru: 4,4 m genişlik, z 0..32)
         public static float CorridorHalfWidth = 2.2f, CorridorCenterX = 0f, CorridorMinZ = 0.32f, CorridorMaxZ = 31.68f;
+        public GroundWalk ground;
         public bool combat;
-        public static bool Combat { get { return Instance == null || Instance.combat; } }
+        public static bool Combat { get { return Instance == null || (Instance.combat && (!Instance.ground || !Instance.ground.CombatBlocked)); } }
         bool slow;
 
         string message = "";
@@ -21,22 +22,31 @@ namespace Hegemony.Port
         Color messageColor = Color.white;
 
         void Awake() { Instance = this; FirstKillShown = false; }
-        void OnDestroy() { if (Instance == this) Instance = null; }
+        void OnDestroy()
+        {
+            if (Instance != this) return;
+            Instance = null;
+            CorridorHalfWidth=2.2f; CorridorCenterX=0; CorridorMinZ=.32f; CorridorMaxZ=31.68f;
+        }
 
         void Start()
         {
-            ShowMessage("F2  Yavaş çekim     F4  Çatışma     F5  Pompa sesi", 3f);
+            if(!ground)HelmetHud.SetObjectiveSilent("OBJ_CLEAR_CORRIDOR");
+            // Development shortcuts are available on F1.
         }
 
+        // Metin anahtarı (Loc) ya da ham metin. HUD varsa kask HUD'unun mesaj kuyruğuna gider.
         public void ShowMessage(string text, float duration = 3f)
         {
-            message = text;
+            if (PortPlayer.Instance != null) { HelmetHud.SystemMsg(text, duration); return; }
+            message = Loc.T(text);
             messageColor = Color.white;
             messageUntil = Time.time + duration;
         }
 
         public void ShowAlert(string text, float duration = 3f)
         {
+            if (PortPlayer.Instance != null) { HelmetHud.Alert(text, duration); return; }
             ShowMessage(text, duration);
             messageColor = new Color(1f, 0.2f, 0.15f);
         }
@@ -53,14 +63,15 @@ namespace Hegemony.Port
         void Update()
         {
             var p = PortPlayer.Instance;
+            if (ground && ground.CombatBlocked) return;
             if (Input.GetKeyDown(KeyCode.F2) && Time.timeScale > 0f)
             {
                 slow = !slow;
                 Time.timeScale = slow ? 0.33f : 1f;
                 if (p != null) p.SetSlowMotion(Time.timeScale);
-                ShowMessage(slow ? "Yavaş çekim" : "Normal hız", 0.55f);
+                ShowMessage(slow ? "SLOWMO_ON" : "SLOWMO_OFF", 0.55f);
             }
-            if (Input.GetKeyDown(KeyCode.F4)) StartCombat();
+            if (!ground && Input.GetKeyDown(KeyCode.F4)) StartCombat();
             if (Input.GetKeyDown(KeyCode.F5) && p != null && !p.isFiring) p.pumpSound.Play();
         }
 
