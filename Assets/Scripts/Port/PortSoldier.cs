@@ -5,26 +5,26 @@ using UnityEngine;
 
 namespace Hegemony.Port
 {
-    public class PortSoldier : MonoBehaviour, IPortDamageable
+    public partial class PortSoldier : MonoBehaviour, IPortDamageable
     {
         public enum State { IDLE, WALK, ATTACK, DEAD }
         public State currentState = State.IDLE;
 
-        float SPEED, ATTACK_RANGE, ATTACK_COOLDOWN, WAKE_DISTANCE, HEAD_HITBOX_HEIGHT;
+        float SPEED, WAKE_DISTANCE, HEAD_HITBOX_HEIGHT;
         int MAX_HEALTH;
         public int currentHealth;
         public bool isDead, isAwakened;
-        float attackTimer;
         const float GRAVITY = 20f;
         Vector3 velocity;
 
-        int pistolHeadHits, rifleTotalHits, rifleHeadHits;
+        int pistolTotalHits, pistolHeadHits, rifleTotalHits, rifleHeadHits;
 
         public Sprite3DView sprite;
         Sprite3DView legs;
         SpriteHitbox hb;
         CharacterController cc;
         EnemyData data;
+        EnemySteps steps;
         PortSound shootSound, deathSound, painSound, headshotSound, bloodSplashSound, screamSound;
         SoldierSettle settle;
         bool deathFinished;
@@ -38,11 +38,10 @@ namespace Hegemony.Port
         {
             data = PortData.Root.soldier;
             gameObject.layer = PortPlayer.ENEMY_LAYER;
-            SPEED = data.Prop("SPEED", 6f);
-            ATTACK_RANGE = data.Prop("ATTACK_RANGE", 6f);
-            ATTACK_COOLDOWN = data.Prop("ATTACK_COOLDOWN", 1.2f);
-            WAKE_DISTANCE = data.Prop("WAKE_DISTANCE", 15f);
-            MAX_HEALTH = (int)data.Prop("MAX_HEALTH", 100f);
+            stats = Balance.Now.soldier;
+            SPEED = stats.speed;
+            WAKE_DISTANCE = stats.wakeDistance;
+            MAX_HEALTH = stats.health;
             HEAD_HITBOX_HEIGHT = data.Prop("HEAD_HITBOX_HEIGHT", 1.3f);
             currentHealth = MAX_HEALTH;
 
@@ -60,6 +59,7 @@ namespace Hegemony.Port
             hb = new SpriteHitbox(transform, sprite, data.cap.y - data.cap.height / 2f);
 
             var g = gameObject;
+            steps = new EnemySteps(g);
             shootSound = PortSound.Create(g, "Soldier_ShootSound");
             deathSound = PortSound.Create(g, "Soldier_ScreamV2");
             deathSound.volumeDb = 0f;
@@ -75,13 +75,14 @@ namespace Hegemony.Port
         }
 
         void OnEnable() { PortPlayer.Targets.Add(this); }
-        void OnDisable() { PortPlayer.Targets.Remove(this); }
+        void OnDisable() { PortPlayer.Targets.Remove(this); guns.Release(this); }
 
         float shockUntil;
         public void Shock(float seconds)
         {
             if (isDead) return;
-            isAwakened = true;
+            Wake(true);
+            SetMode(Mode.Hunt, 0);
             shockUntil = Time.time + seconds;
             if (PortGame.Instance != null) PortGame.Instance.StartCombat();
         }
@@ -108,6 +109,7 @@ namespace Hegemony.Port
         {
             var cam = PortPlayer.Instance != null ? PortPlayer.Instance.cam : Camera.main;
             hb.Sync(cam, isDead);
+            if (!isDead && cc.enabled) steps.Track(shotgunner ? EnemySteps.Form.Heavy : EnemySteps.Form.Soldier, sprite.anim, transform.position, cc.isGrounded);
             Color tint = sprite.modulate;
             if (!isDead && Time.time < shockUntil)
                 sprite.modulate = ((int)(Time.time * 20) % 2 == 0) ? new Color(.22f,.72f,2f) : new Color(1f,2f,3f);
@@ -117,27 +119,36 @@ namespace Hegemony.Port
             settle.Late(cam);
         }
 
+        float emergeX;
+        public void EmergeFromCover(float aisleX){emergeX=aisleX;}
         void PhysicsProcess(float dt)
         {
             if (!cc.isGrounded) velocity.y -= GRAVITY * dt;
             else if (velocity.y < 0f) velocity.y = -0.5f;
-            if (attackTimer > 0f) attackTimer -= dt;
             var player = PortPlayer.Instance;
             if (player == null) return;
-            float dist = Vector3.Distance(transform.position, player.transform.position);
+            float dist = Flat(transform.position, player.transform.position);
+            if(emergeX>0 && transform.position.x<emergeX && !CanSeePlayer(player)){
+                currentState=State.WALK;
+                sprite.anim.Play("walk");
+                float dx=Mathf.Min(emergeX-transform.position.x,SPEED*dt);
+                cc.Move(new Vector3(dx,velocity.y*dt,0));
+                return;
+            }
+            emergeX=0;
             if (!isAwakened)
             {
-                if (dist < WAKE_DISTANCE && CanSeePlayer(player)) isAwakened = true;
+                if (dist < WAKE_DISTANCE && CanSeePlayer(player)) Wake(true);
                 else
                 {
-                    sprite.anim.Play("idle_front");
+                    bool rear=shotgunner && Vector3.Dot(transform.forward,player.transform.position-transform.position)<0;
+                    sprite.anim.Play(rear?"idle_back":"idle_front");
                     velocity = Vector3.zero;
                     cc.Move(velocity * dt);
                     return;
                 }
             }
-            if (dist > ATTACK_RANGE) HandleMovement(player, dt);
-            else HandleAttack(player, dt);
+            Think(player, dt);
             cc.Move(velocity * dt);
         }
 
@@ -148,37 +159,6 @@ namespace Hegemony.Port
             RaycastHit hit;
             if (!Physics.Linecast(start, end, out hit, PortPlayer.WorldMask, QueryTriggerInteraction.Ignore)) return true;
             return hit.collider == player.body;
-        }
-
-        void HandleMovement(PortPlayer player, float dt)
-        {
-            currentState = State.WALK;
-            sprite.anim.Play("walk");
-            Vector3 dir = player.transform.position - transform.position;
-            dir.y = 0f;
-            dir.Normalize();
-            velocity.x = dir.x * SPEED;
-            velocity.z = dir.z * SPEED;
-            SmoothLookAt(player.transform.position, dt);
-        }
-
-        void HandleAttack(PortPlayer player, float dt)
-        {
-            currentState = State.ATTACK;
-            velocity.x = G.MoveToward(velocity.x, 0f, SPEED);
-            velocity.z = G.MoveToward(velocity.z, 0f, SPEED);
-            SmoothLookAt(player.transform.position, dt);
-            if (attackTimer <= 0f)
-            {
-                if (CanSeePlayer(player))
-                {
-                    attackTimer = ATTACK_COOLDOWN;
-                    sprite.anim.Play("shoot_front");
-                    shootSound.Play();
-                    player.PlayerTakeDamage(10);
-                }
-                else HandleMovement(player, dt);
-            }
         }
 
         void SmoothLookAt(Vector3 target, float dt)
@@ -199,16 +179,22 @@ namespace Hegemony.Port
         public void TakeDamage(int amount, Vector3 hitPoint, string weapon, bool headshot, int shells = 0)
         {
             if (isDead) return;
+            if (headshot && (weapon != "shotgun" || shells == 1)) amount = Mathf.RoundToInt(amount * (weapon == "shotgun" ? Balance.Now.shellHead : Balance.Now.headMultiplier));
             currentHealth -= amount;
-            PortFX.BloodSplash(hitPoint, currentHealth <= 0, weapon == "shotgun" ? shells : 0);
-            isAwakened = true;
+            float wound = 1f - Mathf.Max(0, currentHealth) / (float)Mathf.Max(1, Balance.Now.soldier.health);
+            bool closeHead=shotgunner && currentHealth<=0 && headshot && weapon=="shotgun"
+                && PortPlayer.Instance && Vector3.Distance(PortPlayer.Instance.cam.transform.position,hitPoint)<=4f;
+            PortFX.BloodSplash(hitPoint,currentHealth<=0,closeHead?3:weapon=="shotgun"?shells:0,
+                closeHead?Mathf.Max(160,amount):amount,wound,transform);
+            PortBleed.Set(transform, hitPoint, wound, currentHealth <= 0);
+            Wake(true);
             if (PortGame.Instance != null) PortGame.Instance.StartCombat();
-            if (weapon == "pistol" && headshot) pistolHeadHits++;
+            if (weapon == "pistol") { pistolTotalHits++; if (headshot) pistolHeadHits++; }
             if (weapon == "rifle") { rifleTotalHits++; if (headshot) rifleHeadHits++; }
             if (currentHealth <= 0)
             {
                 bool killHeadshot = (weapon == "shotgun" && headshot) ||
-                                    (weapon == "pistol" && pistolHeadHits >= 4) ||
+                                    (weapon == "pistol" && pistolTotalHits > 0 && pistolHeadHits == pistolTotalHits) ||
                                     (weapon == "rifle" && rifleTotalHits > 0 && rifleHeadHits == rifleTotalHits);
                 bool torsoSplit = false;
                 if (weapon == "shotgun" && !headshot)
@@ -217,26 +203,74 @@ namespace Hegemony.Port
                     float d = p != null ? Vector3.Distance(transform.position, p.transform.position) : 999f;
                     if (d <= 9f && hitPoint.y - transform.position.y >= 0.7f) torsoSplit = true;
                 }
-                StartCoroutine(Die(killHeadshot, torsoSplit));
+                StartCoroutine(Die(killHeadshot, torsoSplit,weapon,shells,closeHead));
             }
             else
             {
                 painSound.Pitch = G.RandRange(0.9f, 1.1f);
                 painSound.Play();
+                Hurt(amount);
             }
         }
 
-        IEnumerator Die(bool isHeadshot, bool isTorsoSplit)
+        bool HasBackSupport(Vector3 away){
+            var feet=transform.position+Vector3.up*hb.groundY;
+            // Check both hip and shoulder to exclude steps, rails and floor trim.
+            for(int i=-1;i<=1;i++){
+                var dir=Quaternion.AngleAxis(i*40f,Vector3.up)*away;
+                if(!PortFX.Surface(feet+Vector3.up*.85f,dir,cc.radius+.32f,out var high)
+                    || Mathf.Abs(high.normal.y)>.28f || Vector3.Dot(high.normal,away)>-.42f)continue;
+                if(PortFX.Surface(feet+Vector3.up*.37f,dir,cc.radius+.32f,out var low)
+                    && Vector3.Dot(low.normal,high.normal)>.85f && Mathf.Abs(low.distance-high.distance)<.22f)return true;
+            }
+            return false;
+        }
+
+        IEnumerator Die(bool isHeadshot, bool isTorsoSplit,string weapon,int shells,bool closeHead)
         {
             if (isDead) yield break;
             isDead = true;
             currentState = State.DEAD;
             velocity = Vector3.zero;
             cc.enabled = false;
-            if (!isHeadshot) PortFX.BloodPool(transform.TransformPoint(new Vector3(0f, hb.groundY, 0f)), 1.6f);
-            var player = PortPlayer.Instance;
-            if (player != null) player.Heal(20, 5);
 
+            var player = PortPlayer.Instance;
+            guns.Release(this);
+            var feet = new Vector3(transform.position.x, transform.position.y + cc.center.y - cc.height * .5f, transform.position.z);
+            Loot.Drop(shotgunner ? LootFoe.Shotgunner : LootFoe.Soldier, feet);
+            if (shotgunner) Loot.LeaveGun(feet);
+
+            // Only the shotgunner sheet has both unarmed death sequences.
+            if(sprite.anim.Has("death_fall") && sprite.anim.Has("death_launch")){
+                if(closeHead){headshotSound.Play();bloodSplashSound.Play();}
+                else deathSound.Play();
+                bool launch=weapon=="shotgun" || weapon=="launcher";
+                string variant=closeHead?"_hit":"";
+                sprite.anim.Play((launch?"death_launch":"death_fall")+variant);
+                Vector3 away=player ? transform.position-player.transform.position : -hb.toward;
+                away=Vector3.ProjectOnPlane(away,Vector3.up).normalized;
+                if(launch){
+                    float speed=weapon=="launcher"?7f:4f+Mathf.Clamp(shells,1,3);
+                    float vertical=3.7f;
+                    cc.enabled=true;
+                    for(float t=0;t<2f;t+=Time.deltaTime){
+                        float dt=Time.deltaTime;
+                        vertical-=15f*dt;
+                        var contact=cc.Move((away*speed+Vector3.up*vertical)*dt);
+                        if((contact & CollisionFlags.Sides)!=0)speed=0;
+                        if(vertical<0 && (contact & CollisionFlags.Below)!=0)break;
+                        yield return null;
+                    }
+                    cc.enabled=false;
+                }
+                while(sprite.anim.playing)yield return null;
+                bool seated=HasBackSupport(away);
+                sprite.anim.Play((seated?"death_sit":"death_flat")+variant);
+                while(sprite.anim.playing && sprite.anim.frame<sprite.anim.anim.frames.Length-1)
+                    yield return null;
+                yield return SpreadPool(seated);
+                yield break;
+            }
             if (isTorsoSplit)
             {
                 screamSound.Play();
@@ -298,6 +332,20 @@ namespace Hegemony.Port
             {
                 deathSound.Play();
                 sprite.anim.Play("death");
+            }
+        }
+        IEnumerator SpreadPool(bool seated){
+            var feet=transform.position+Vector3.up*hb.groundY;
+            if(!PortSurfaces.Find(feet+Vector3.up*.3f,Vector3.down,.65f,out var floor))yield break;
+            var size=seated?new Vector2(1.73f,1.32f):new Vector2(2.12f,1.6f);
+            var stain=PortFX.Stain("SG • Zemin gölü",floor.point,floor.normal,.19f,size,Color.white).transform;
+            PortSurfaces.Fit(stain.gameObject,96,64);
+            stain.position-=floor.normal*.006f;
+            stain.SetParent(transform,true);
+            var full=stain.localScale;
+            for(int i=0;i<16;i++){
+                stain.localScale=full*Mathf.Lerp(.13f,1f,G.QuadOut(i/15f));
+                yield return new WaitForSeconds(.085f);
             }
         }
     }
@@ -378,7 +426,8 @@ namespace Hegemony.Port
                     bestY = hits[i].point.y;
                 }
             }
-            return bestDist < float.PositiveInfinity ? bestY : 0f;
+            if (bestDist == float.PositiveInfinity) return 0f;
+            return bestY + PortSurfaces.Rise(new Vector3(from.x, bestY, from.z));
         }
 
         void Pose()
