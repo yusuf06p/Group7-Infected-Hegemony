@@ -1,6 +1,6 @@
 Shader "Hidden/Port/BarrelHeat"
 {
-    Properties { _MainTex ("Sprite", 2D) = "white" {} }
+    Properties { _MainTex ("Sprite", 2D) = "white" {} _Hand ("Room light", Vector) = (1,1,1,1) }
     SubShader
     {
         Pass
@@ -13,6 +13,7 @@ Shader "Hidden/Port/BarrelHeat"
             sampler2D _MainTex;
             float4 _Frame;
             float _Heat;
+            float4 _Hand;
 
             float4 frag(v2f_img i) : SV_Target
             {
@@ -24,6 +25,7 @@ Shader "Hidden/Port/BarrelHeat"
                 float halo = saturate(1 - length(local / float2(76,38)));
                 float hot = smoothstep(.025,.32,c.r - max(c.g,c.b));
                 float heat = _Heat * (.96 + .04 * sin(_Time.y * 22));
+                c.rgb *= _Hand.rgb;      // odanın ışığı, kızgın namlu kendi ışır
                 c.rgb += heat * halo * float3(.92,.022,.006);
                 c.rgb += heat * heat * hot * saturate(halo * 3) * float3(1,.38,.16);
                 // Amber between the red coil and the white-hot vents.

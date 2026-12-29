@@ -39,12 +39,20 @@ namespace Hegemony.Port
         readonly List<Ejection> flights = new List<Ejection>();
         readonly System.Random rng = new System.Random(3261);
 
-        class Puff { public bool blue; public Vector2 origin, speed, pos; public float age, life, phase; public int index; }
+        class Puff { public bool rifle, blue; public Vector2 origin, speed, pos; public float age, life, phase; public int index; }
         readonly List<Puff> particles = new List<Puff>();
 
         // çizim durumu
         bool flareVisible; int flareIndex; Vector2 flarePos;
-        readonly Material arcGlow, blueSteam;
+        readonly Material arcGlow, blueSteam, rifleSteam, rifleGlow, rifleBody;
+        readonly Texture2D original;
+        static readonly int RiflePoint=Shader.PropertyToID("_RiflePoint");
+        static readonly int RifleCore=Shader.PropertyToID("_RifleCore");
+        float shotAge=10, vaporDelay;
+        bool newShot;
+        sealed class CaseFlight { public Vector2 start; public float age,vx,vy,spin; }
+        readonly List<CaseFlight> cases=new List<CaseFlight>(6);
+        int lastArc=-1;
         float flashAge = 10, nextVapor, coilPower, burst;
         bool electric;
         static readonly int CoilPoint = Shader.PropertyToID("_CoilPoint");
@@ -56,6 +64,15 @@ namespace Hegemony.Port
             if (shader && shader.isSupported) arcGlow = new Material(shader);
             var steamShader = Resources.Load<Shader>("Port/BlueSteam");
             if (steamShader && steamShader.isSupported) blueSteam = new Material(steamShader);
+            Material LoadFX(string name){
+                var sh=Resources.Load<Shader>("Port/"+name);
+                return sh && sh.isSupported ? new Material(sh) : null;
+            }
+            original=PortData.Tex("w_rifle_original");
+            rifleSteam=LoadFX("RifleSteam");
+            rifleGlow=LoadFX("RifleGlow");
+            rifleBody=LoadFX("RifleBody");
+            if(rifleBody)rifleBody.SetTexture("_Tail",PortData.Tex("w_rifle"));
             P = PortData.Root.plasma;
             flashTex = PortData.Tex("p_flash");
             cloudTex = PortData.Tex("p_clouds");
@@ -107,6 +124,10 @@ namespace Hegemony.Port
 
         public void Dispose()
         {
+            ResetRifle();
+            if(rifleBody)Object.Destroy(rifleBody);
+            if(rifleSteam)Object.Destroy(rifleSteam);
+            if(rifleGlow)Object.Destroy(rifleGlow);
             if (arcGlow) Object.Destroy(arcGlow);
             if (blueSteam) Object.Destroy(blueSteam);
             Shader.SetGlobalVector(CoilPoint, Vector4.zero);
@@ -161,10 +182,97 @@ namespace Hegemony.Port
             Glow(player.PistolPoint(false),electric ? 430 : 340,burst,1);
         }
 
+        public void ResetRifle(){
+            shotAge=10;
+            newShot=false;
+            vaporDelay=0;
+            Shader.SetGlobalVector(RiflePoint,Vector4.zero);
+            Shader.SetGlobalVector(RifleCore,Vector4.zero);
+        }
+
+        Vector2 RiflePoint2D(float x,float y){
+            var d=PortData.Root.player.Weapon("Rifle");
+            float kick=shotAge<.058f?1f:shotAge<.106f?.43f:0;
+            return new Vector2(player.GunBaseX+d.px+(d.ox-99+x*198/344)*d.sx+kick*7,
+                player.GunBaseY+d.py+(d.oy-114+y*228/396)*d.sy-kick*10);
+        }
+
+        public void RifleShot(){
+            newShot=true;
+            shotAge=0;
+            if(!original || !rifleBody){player.rifleCasing.Play();return;}
+            int arc=(lastArc+1+rng.Next(3))%4;
+            lastArc=arc;
+            cases.Add(new CaseFlight{start=RiflePoint2D(218,158),vx=Rand(352,435)+arc*61,
+                vy=Rand(285,359)+(arc%2)*139,spin=Rand(432,765)*(arc<2?1:-1)});
+        }
+
+        void TickRifle(float dt){
+            if(!newShot)shotAge+=dt;
+            newShot=false;
+            if(player.currentState==PortPlayer.State.RIFLE){
+                float t=Mathf.Clamp01(1-shotAge/.136f);
+                var cam=player.cam.transform;
+                var a=cam.TransformPoint(.14f,-.085f,.82f);
+                var b=cam.TransformPoint(.32f,-.19f,.42f);
+                Shader.SetGlobalVector(RiflePoint,new Vector4(a.x,a.y,a.z,5.2f*t*t));
+                Shader.SetGlobalVector(RifleCore,new Vector4(b.x,b.y,b.z,2.7f*t));
+                vaporDelay-=dt;
+                if(shotAge>.046f && shotAge<.32f && vaporDelay<=0){
+                    bool vent=shotAge>.145f;
+                    var pos=vent?RiflePoint2D(151,124):RiflePoint2D(89,98);
+                    particles.Add(new Puff{rifle=true,origin=pos,pos=pos,
+                        speed=new Vector2(Rand(-86,-19),Rand(-163,-95)),life=vent?.48f:.65f,
+                        phase=Rand(0,6.28f),index=(vent?30:0)+10*rng.Next(3)});
+                    vaporDelay=vent?.105f:.082f;
+                }
+            }
+            for(int i=cases.Count-1;i>=0;i--){
+                var c=cases[i];
+                c.age+=dt;
+                if(CasePos(c,CaseTime(c)-1f/16f).y<1080)continue;
+                player.rifleCasing.Play();
+                cases.RemoveAt(i);
+            }
+        }
+        static float CaseTime(CaseFlight c){return Mathf.Floor(c.age*16)/16;}
+        static Vector2 CasePos(CaseFlight c,float t){
+            return Snap(c.start+new Vector2(c.vx*t,1540*t*t-c.vy*t),3);
+        }
+
+        public bool DrawRifle(){
+            if(!original || !rifleBody)return false;
+            var start=RiflePoint2D(0,0);
+            var end=RiflePoint2D(344,396);
+            rifleBody.SetFloat("_ShotAge",shotAge);
+            rifleBody.SetVector("_Hand",player.HandTint);
+            Graphics.DrawTexture(player.ToScreen(start.x,start.y,end.x-start.x,end.y-start.y),original,rifleBody);
+            if(rifleGlow && shotAge<.143f){
+                var muzzle=RiflePoint2D(90,98);
+                rifleGlow.SetFloat("_Power",Mathf.Clamp01(1-shotAge/.143f));
+                rifleGlow.SetFloat("_Flare",1);
+                Graphics.DrawTexture(player.ToScreen(muzzle.x-183,muzzle.y-183,366,366),Texture2D.whiteTexture,rifleGlow);
+            }
+            return true;
+        }
+
+        void DrawCases(){
+            foreach(var c in cases){
+                float t=CaseTime(c);
+                var pos=CasePos(c,t);
+                pos.y=Mathf.Min(pos.y,1088);
+                var m=player.StartRotation(t*c.spin,player.ToScreen(pos.x,pos.y,0,0).position);
+                Graphics.DrawTexture(player.ToScreen(pos.x-31,pos.y-23,62,46),original,
+                    PortData.UV(original,575,119,40,29),0,0,0,0,player.HandPaint);
+                player.EndRotation(m);
+            }
+        }
+
         public void Tick(float dt)
         {
             time += dt;
             TickPistol(dt);
+            TickRifle(dt);
             bool live = player.currentState == PortPlayer.State.SHOTGUN;
             bool triple = player.FiredShells == 3;
             float flashDuration = triple ? .175f : .135f;
@@ -287,6 +395,7 @@ namespace Hegemony.Port
 
         public void DrawFront()
         {
+            DrawCases();
             foreach (var flight in flights)
             for (int i = 0; i < flight.count; i++)
             {
@@ -306,10 +415,11 @@ namespace Hegemony.Port
             }
             foreach (var p in particles)
             {
+                if(p.rifle && !rifleSteam)continue;
                 if (p.blue && !blueSteam) continue;
-                if (!p.blue && player.currentState == PortPlayer.State.PISTOL) continue;
+                if(!p.blue && !p.rifle && player.currentState!=PortPlayer.State.SHOTGUN)continue;
                 int idx = p.index + Mathf.Min(9, (int)(p.age / p.life * 10f));
-                Cell(cloudTex, P.clouds, idx, p.pos, 3f, new Vector2(0, -16), p.blue ? blueSteam : null);
+                Cell(cloudTex, P.clouds, idx, p.pos, p.rifle?1.95f:3f, new Vector2(0, -16), p.rifle?rifleSteam:p.blue?blueSteam:null);
             }
         }
     }

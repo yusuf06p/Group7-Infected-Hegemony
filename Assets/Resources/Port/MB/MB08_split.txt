@@ -1,0 +1,1 @@
+MB08 source 1152x864. Crop x ranges [0,544), [544,1152). Torso centers x=300,852 (source pixels).
