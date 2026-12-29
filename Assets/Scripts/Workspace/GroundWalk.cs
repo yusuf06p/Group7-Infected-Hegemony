@@ -10,7 +10,8 @@ public class GroundWalk : MonoBehaviour {
     public Transform bridge,seal;
     public Transform[] markers,rooms;
     public PortPlayer player;
-    bool overhead,locked;
+    bool overhead,locked,debugR2,testing;
+    public bool ShowMarkers=>overhead||debugR2;
     Vector3 closed;
     float pitch;
     void Start(){
@@ -49,6 +50,8 @@ public class GroundWalk : MonoBehaviour {
         player.body.enabled=false; transform.position=p;player.body.enabled=true;player.velocity=Vector3.zero;
     }
     void Update(){
+        if(testing)return;
+        if(Input.GetKeyDown(KeyCode.F3))debugR2=!debugR2;
         if(Input.GetKeyDown(KeyCode.Escape))Focus(false);
         if(Input.GetMouseButtonDown(0))Focus(true);
         if(Input.GetKeyDown(KeyCode.Tab))Map(!overhead);
@@ -68,6 +71,7 @@ public class GroundWalk : MonoBehaviour {
         var style=new GUIStyle(GUI.skin.box){alignment=TextAnchor.MiddleCenter,fontSize=overhead?Mathf.Clamp(Screen.height/70,10,17):14};
         var camera=overhead?plan:eye;
         foreach(var t in overhead?rooms:markers){
+            if(!ShowMarkers && Mathf.Abs(t.position.x)<1.8f && t.position.z>8 && t.position.z<40)continue;
             var point=camera.WorldToScreenPoint(t.position+(overhead?Vector3.zero:Vector3.up*.76f));
             if(point.z<0 || (!overhead&&(point.z>14||Physics.Linecast(eye.transform.position,t.position))))continue;
             string title=overhead?t.name.Split(' ')[0]:t.name;
@@ -90,9 +94,20 @@ public class GroundWalk : MonoBehaviour {
         Warp(new Vector3(0,1,-1));Physics.SyncTransforms();
         var gate=Near();Interact();
         bool ok=gate && !gate.gameObject.activeSelf;
-        Warp(new Vector3(0,1,14));yield return null;yield return null;
+        Warp(new Vector3(0,1,8.34f));yield return new WaitForSeconds(.62f);
+        ReviewShot.Save(eye,"R2-Sis");
+        Warp(new Vector3(0,1,11.3f));yield return new WaitForSeconds(.1f);
+        ReviewShot.Save(eye,"R2-Giris");
+        Warp(new Vector3(0,1,14));yield return new WaitForSeconds(1.7f);
+        eye.transform.localRotation=Quaternion.Euler(-14,12,0);
+        ReviewShot.Save(eye,"R2-Kablo");
+        eye.transform.localRotation=Quaternion.identity;
         ReviewShot.Save(eye,"Karantina");
         ok &= locked;
+        testing=true;Warp(new Vector3(0,1,21));eye.transform.localRotation=Quaternion.Euler(0,44,0);
+        yield return null;ReviewShot.Save(eye,"R2-Bakim");
+        Warp(new Vector3(0,1,36));eye.transform.localRotation=Quaternion.identity;
+        yield return new WaitForSeconds(.72f);ReviewShot.Save(eye,"R2-Cikis");
         Warp(new Vector3(23,1,68));Interact();
         ok &= bridge.position.y<0 && rooms.Length==20 && markers.Length==15;
         foreach(var d in doors)d.gameObject.SetActive(false);
@@ -116,5 +131,7 @@ public class GroundWalk : MonoBehaviour {
         else Application.Quit(1);
     }
 }
+
+
 
 
