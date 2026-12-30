@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 public partial class GroundWalk
 {
-    enum Page { Closed, Main, Options, Keys, Restart, Exit, Launch }
+    enum Page { Closed, Main, Options, Keys, Restart, Exit, Launch, Intro, End }
     Page page;
     static bool restarting;
     bool titleScreen, oldAudioPause;
@@ -86,7 +86,7 @@ public partial class GroundWalk
         var save=ReadSave();
         if(titleScreen){
             if(save!=null)Add("DEVAM ET   /   "+SaveNames[save.id],()=>{resuming=true;Go(Page.Launch);});
-            Add(save!=null?"YENİ OYUN":"OYUNA BAŞLA",()=>{resuming=false;Go(Page.Launch);});
+            Add(save!=null?"YENİ OYUN":"OYUNA BAŞLA",()=>{resuming=false;showIntro=true;Go(Page.Launch);});
         }else{
             Add("DEVAM ET",()=>{ReleaseMenu();Focus(true);});
             if(save!=null)Add("SON KAYDA DÖN",()=>{
@@ -109,13 +109,19 @@ public partial class GroundWalk
         sensitivity=Mathf.Clamp(percent,10,300);
         PlayerPrefs.SetInt(LookKey,sensitivity);
     }
+    void EnterGame(){
+        ReleaseMenu();Focus(true);
+        InitPodAudio();
+        if(resuming){resuming=false;ResumeSave();}
+        else Cue(strike,transform.position,.52f);
+    }
     void MenuInput(){
+        if(page==Page.Intro){TickIntro();return;}
+        if(page==Page.End){TickEnd();return;}
         if(page==Page.Launch){
             if(Time.unscaledTime-menuLaunchAt>=1.05f){
-                ReleaseMenu();Focus(true);
-                InitPodAudio();
-                if(resuming){resuming=false;ResumeSave();}
-                else Cue(strike,transform.position,.52f);
+                if(showIntro)BeginIntro();
+                else EnterGame();
             }
             return;
         }
@@ -167,6 +173,8 @@ public partial class GroundWalk
         tex.SetPixels32(data);tex.Apply(false,true);return tex;
     }
     void DrawMenu(){
+        if(page==Page.Intro){DrawIntro();return;}
+        if(page==Page.End){DrawEnd();return;}
         var e=Event.current;
         if(e.type!=EventType.Repaint && !e.isMouse)return;
         var old=GUI.matrix;var color=GUI.color;int depth=GUI.depth;

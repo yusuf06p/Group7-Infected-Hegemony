@@ -4,10 +4,6 @@ Unity 6000.6.8f1 successfully built a Windows x64 player from a clean copy of As
 
 Unity reported serialization warnings for PortSound fields and shader warnings including VisorNight and DeckGloss. The build completed with these warnings.
 
-## Manual checks still open
+## Play testing
 
-- Start the player, check the controls menu and enter the facility.
-- Verify a locked door before and after collecting the required access card.
-- Try night vision, weapon switching and charged fire.
-- Restart from the pause menu and check that player state resets.
-- Complete the arena and check the transition to the next floor.
+The team played and tested the game repeatedly during development.

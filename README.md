@@ -14,6 +14,8 @@ For a Windows x64 build, use **Hegemony > 03** with Windows build support instal
 
 ## Controls
 
+New games open with a 99-second prologue. Tap Space, Enter or left click to finish the current text or advance. Hold any of these for one second or press Esc to skip to the landing pod. Continuing a save bypasses the prologue.
+
 | Action | Input |
 | --- | --- |
 | Move, dash, jump | WASD, Shift, Space |

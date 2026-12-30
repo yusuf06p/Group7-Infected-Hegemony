@@ -451,7 +451,7 @@ public partial class GroundWalk
             HelmetHud.Finding("FENER KUMANDASI",new[]{"KUMANDA|AÇIK","FENER|!CEVAP VERMİYOR","ALT KAT|!HAREKET VAR"},"DERİN ASANSÖR AÇILDI");
             BeaconWave();
             UnlockLab(10,"Derin asansörle alt kata in");break;
-        case 10: HelmetHud.Notice("ALT KAT   /   HASAT     •     Prototip sonu",4);break;
+        case 10: OpenEnd();break;
         }
     }
     bool identified;
