@@ -84,6 +84,7 @@ Fonts (SIL Open Font License)
   VT323             https://fonts.google.com/specimen/VT323
   Doto              https://fonts.google.com/specimen/Doto
   Audiowide         https://fonts.google.com/specimen/Audiowide
+  Chakra Petch      https://fonts.google.com/specimen/Chakra+Petch
   DSEG7 Classic     https://github.com/keshikan/DSEG
 
 All other sounds and the music were made by our group with AI tools.
